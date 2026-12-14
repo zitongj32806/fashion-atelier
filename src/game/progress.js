@@ -1,4 +1,4 @@
-// 玩家进度：金币、经验/等级、口碑、已购面料与配件、关卡记录；本地保存
+// 玩家进度：纽扣、经验/等级、口碑、已购面料与配件、关卡记录；本地保存
 import { FABRICS, getFabric } from '../render/fabrics.js';
 import { TRIM_PRICE } from '../render/trims.js';
 import { CITY_DYES } from './travel.js';
@@ -86,7 +86,7 @@ export const ACHIEVEMENTS = [
   { id: 'champ', zh: '时装周冠军', desc: '时装周拿到第 1 名', t: p => p.week.wins >= 1 },
   { id: 'fab8', zh: '面料收藏家', desc: '购买 8 种面料', t: p => p.owned.fabrics.length >= 8 },
   { id: 'dye', zh: '调色师', desc: '在染坊调出 3 种颜色', t: p => (p.owned.mixed || []).length >= 3 },
-  { id: 'rich', zh: '工坊老板', desc: '同时持有 2000 金币', t: p => p.coins >= 2000 },
+  { id: 'rich', zh: '工坊老板', desc: '同时持有 2000 纽扣', t: p => p.coins >= 2000 },
   { id: 'travel1', zh: '出发吧', desc: '第一次去面料之城旅行', t: p => (p.travel?.passes || []).length >= 1 },
   { id: 'travel4', zh: '环球买手', desc: '四座城市都去过', t: p => (p.travel?.passes || []).length >= 4 },
   { id: 'brand', zh: '自立门户', desc: '创立自己的品牌', t: p => !!p.brand },

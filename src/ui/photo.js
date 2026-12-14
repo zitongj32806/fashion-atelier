@@ -255,7 +255,7 @@ function save() {
   const kept = savePhotos(list.slice(-12));
   profile.photoCount = (profile.photoCount || 0) + 1;
   const day = new Date().toDateString(); let msg = '已存进展览馆';
-  if (profile.photoDay !== day) { profile.photoDay = day; earn(40, 15); msg += ' · 今日首拍 +40 金币'; X.refresh(); }
+  if (profile.photoDay !== day) { profile.photoDay = day; earn(40, 15); msg += ' · 今日首拍 +40 纽扣'; X.refresh(); }
   saveProfile();
   X.toast(kept ? msg : '浏览器存储已满，请先下载 PNG');
 }

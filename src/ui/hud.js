@@ -1,6 +1,10 @@
+import { GAMES as MG } from './minigames.js';
+import { money, moneyText, COIN, tape, PIN, stamp, CHALK_TICK } from './motif.js';
+import { cutTransition } from './transition.js';
+import * as sfx from './sfx.js';
 import { FABRIC_GROUPS } from '../render/fabrics.js';
 import { linkify } from './glossary.js';
-// 游戏层界面：顶栏金币/等级、任务卡、玩法大厅、订单看板、商店、结算、时装周走秀
+// 游戏层界面：顶栏纽扣/等级、任务卡、玩法大厅、订单看板、商店、结算、时装周走秀
 import { state } from '../core/store.js';
 import { bindWardrobeDelete } from './panels.js';
 import { profile, saveProfile, level, earn, buy, canUseFabric, canUseTrim, canUseGarment, GARMENT_LEVEL, GARMENT_PRICE, shopFabrics, DYES, PALETTE_PRICE, MIX_PRICE, ownedDyes, canFreeColor, ACHIEVEMENTS, canClaimDaily, claimDaily } from '../game/progress.js';
@@ -17,7 +21,7 @@ import { TRIMS, EDGE_TRIMS, TRIM_PRICE, TRIM_GROUPS } from '../render/trims.js';
 import { getGarment, GARMENTS } from '../patterns/blocks.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const COIN = '<svg class="coin" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.5" fill="#e6b85c" stroke="#b8894f" stroke-width="1.5"/><path d="M7 10.5 L10 6 L13 10.5 L10 14 Z" fill="#fff6dc"/></svg>';
+export { COIN } from './motif.js';
 const STAR = n => `<span class="stars">${'★'.repeat(n)}<span class="off">${'★'.repeat(3 - n)}</span></span>`;
 export const session = { mode: 'free', order: null, careerId: null, week: null };
 let X = null; // 主程序提供的接口
@@ -43,9 +47,9 @@ const saveSession = () => { try { localStorage.setItem('atelier.session', JSON.s
 
 export function renderTop() {
   const L = level();
-  document.getElementById('hudCoins').innerHTML = `${COIN}<b>${profile.coins}</b>`;
-  document.getElementById('hudLevel').innerHTML = `<span>Lv.${L.n} ${esc(L.zh)}</span><i><em style="width:${Math.round(L.pct * 100)}%"></em></i>`;
-  document.getElementById('hudLevel').title = L.next ? `经验 ${profile.xp} / ${L.next.xp}` : '已满级';
+  document.getElementById('hudCoins').innerHTML = `${money(profile.coins)}`;
+  document.getElementById('hudLevel').innerHTML = tape(L);
+  document.getElementById('hudLevel').title = L.next ? `软尺量到 ${Math.round(L.pct * 150)} cm 就升级（经验 ${profile.xp} / ${L.next.xp}）` : '已满级';
 }
 
 // ---------- 对话框 ----------
@@ -53,6 +57,7 @@ export function dlg(html, wide = true) {
   const d = document.getElementById('dlgGame'); const b = d.querySelector('.dlgBox');
   b.className = 'dlgBox game' + (wide ? ' wide' : '');
   b.innerHTML = '<button class="x" aria-label="关闭" title="关闭（Esc）">✕</button>' + html;
+  if (d.hidden) sfx.paper();
   d.hidden = false;
   b.querySelector('.x').onclick = closeDlg;
   d.onclick = e => { if (e.target === d) closeDlg(); };
@@ -72,7 +77,12 @@ const ART = {
 let town = null;
 const todNow = () => { const p = profile.tod || 'auto'; if (p !== 'auto') return p; const h = new Date().getHours(); return h >= 6 && h < 17 ? 'day' : h >= 17 && h < 19 ? 'dusk' : 'night'; };
 function applyTod() { if (!town) return; town.setTimeOfDay(todNow()); document.getElementById('mapTod').textContent = { day: '☀', dusk: '◐', night: '☾' }[todNow()]; document.getElementById('mapTod').title = '切换光线（当前：' + ({ auto: '自动', day: '白天', dusk: '黄昏', night: '夜晚' }[profile.tod || 'auto']) + '）'; }
+let mapBooted = false;
 export function openMap() {
+  if (mapBooted && document.getElementById('map').hidden) return cutTransition(openMapNow);
+  mapBooted = true; openMapNow();
+}
+function openMapNow() {
   closeDlg(); closePhoto();
   const el = document.getElementById('map');
   el.hidden = false;
@@ -103,7 +113,7 @@ export function openMap() {
   });
   const h = new Date().getHours();
   document.getElementById('mapHello').textContent = `${h < 11 ? '早上好' : h < 18 ? '下午好' : '晚上好'}，${profile.brand ? profile.brand.name + ' 的主理人' : level().zh}`;
-  document.getElementById('mapSub').textContent = `Lv.${level().n} · ${profile.coins} 金币 · 已交付 ${profile.delivered} 单 · 点击建筑或名牌进入 · 拖动旋转视角`;
+  document.getElementById('mapSub').textContent = `Lv.${level().n} · ${profile.coins} 纽扣 · 已交付 ${profile.delivered} 单 · 点击建筑或名牌进入 · 拖动旋转视角`;
   document.getElementById('mapSbx').checked = !!profile.sandbox;
   const evb = document.getElementById('mapEvt');
   if (ev) { evb.hidden = false; evb.innerHTML = `<i style="background:linear-gradient(135deg,${ev.palette.join(',')})"></i><span><b>${esc(ev.zh)}</b> 进行中 · ${st.n}/${EVENT_GOAL}</span>`; evb.onclick = () => enterLoc('kiosk'); }
@@ -112,7 +122,8 @@ export function openMap() {
   profile.onboarded = true; saveProfile();
 }
 export function photoFromStudio() { openPhoto({ ...X, openMap, back: () => X.onEnterStudio() }); }
-export function closeMap() { document.getElementById('map').hidden = true; if (town) town.stop(); X && X.setMapOpen && X.setMapOpen(false); X && X.onEnterStudio && X.onEnterStudio(); }
+export function closeMap() { if (document.getElementById('map').hidden) return; cutTransition(closeMapNow); }
+function closeMapNow() { document.getElementById('map').hidden = true; if (town) town.stop(); X && X.setMapOpen && X.setMapOpen(false); X && X.onEnterStudio && X.onEnterStudio(); }
 function enterLoc(id) {
   if (id === 'studio') return closeMap();
   if (id === 'mall') return openShop();
@@ -133,7 +144,7 @@ export function openHub() {
   const L = level();
   const done = Object.keys(profile.career).length;
   const b = dlg(`<h2>欢迎来到裁梦工坊</h2>
-    <p class="note">${esc(L.zh)} · Lv.${L.n} · ${profile.coins} 金币 · 已交付 ${profile.delivered} 单 · 生涯 ${done}/${CAREER.length} 关</p>
+    <p class="note">${esc(L.zh)} · Lv.${L.n} · ${profile.coins} 纽扣 · 已交付 ${profile.delivered} 单 · 生涯 ${done}/${CAREER.length} 关</p>
     <div class="modes">
       <button data-mode="studio">${ART.studio}<b>工作室接单</b><small>顾客带着需求和尺寸上门，做好交付拿报酬与口碑，攒钱买新面料。</small></button>
       <button data-mode="career">${ART.career}<b>设计师生涯</b><small>9 个教学关卡：收省、弧线、绱袖、导入纸样、输出打版图。</small></button>
@@ -155,6 +166,8 @@ function boardOrders() {
   }
   return profile.board;
 }
+/** 急单：大约四张里有一张，交付时报酬 +20% */
+export const isRush = o => !!o && (o.seed % 4) === 1;
 function trendTag(o) {
   const tr = weekTrend(); const hit = { dress: '连衣裙', skirt: 'A 字裙', jacket: '外套西装', suit: '外套西装', shirt: '衬衫', pants: '裤装', trousers: '裤装', hoodie: '卫衣' }[o.garment] === tr.item.zh;
   return `<p class="ttag ${hit ? 'hot' : ''}">${hit ? `本周流行单品！再配上${esc(tr.color.zh)}或${esc(tr.fabric.zh.split('（')[0])}报酬 ×2` : `潮流提示：${esc(tr.color.zh)} · ${esc(tr.fabric.zh.split('（')[0])} · ${esc(tr.detail.zh)}`}</p>`;
@@ -162,9 +175,9 @@ function trendTag(o) {
 export function openBoard() {
   const os = boardOrders();
   const b = dlg(`<h2>今日订单</h2><p class="note">选一位顾客接单。接单后人台会换成顾客的号型。报酬取决于需求、做工和加分项；同时符合本周潮流还能 ×1.3 或 ×2。</p>
-    <div class="orders">${os.map((o, i) => { const t = orderType(o); return `<div class="order"><div class="oh">${avatarSVG(o.seed, o.gender, 64)}<div><b>${esc(o.name)}</b><small>${esc(t.occasion)} · ${esc(o.sizeId)} · ${esc(getGarment(o.garment).zh)}</small></div></div>
+    <div class="orders">${os.map((o, i) => { const t = orderType(o); return `<div class="order">${isRush(o) ? stamp('急', '急单 · 报酬 +20%', 'rush') : ''}<div class="oh">${avatarSVG(o.seed, o.gender, 64)}<div><b>${esc(o.name)}</b><small>${esc(t.occasion)} · ${esc(o.sizeId)} · ${esc(getGarment(o.garment).zh)}</small></div></div>
       <p class="say">“${linkify(t.say)}”</p><ul>${t.checks.map(c => `<li class="${c.bonus ? 'bonus' : ''}">${linkify(c.zh)}</li>`).join('')}</ul>${trendTag(o)}
-      <div class="of"><span class="pay">${COIN}<b>${o.pay}</b> 起</span><button class="pri" data-take="${i}">接单</button></div></div>`; }).join('')}</div>
+      <div class="of"><span class="pay">${money(o.pay)} 起</span><button class="pri" data-take="${i}">接单</button></div></div>`; }).join('')}</div>
     <div class="actions"><button id="reroll">换一批订单</button></div>`);
   b.querySelectorAll('[data-take]').forEach(x => x.onclick = () => takeOrder(os[+x.dataset.take]));
   b.querySelector('#reroll').onclick = () => { profile.board = null; openBoard(); };
@@ -176,24 +189,58 @@ function takeOrder(o) {
   closeDlg(); closeMap(); renderQuest();
   X.toast(`已接单：${o.name} 的${getGarment(o.garment).zh}（${o.sizeId}）`);
 }
+// ---------- 交付前的做工环节（可选小游戏） ----------
 export function deliver() {
+  const o = session.order; if (!o) return;
+  const done = {};   // id -> {score, detail}
+  const menu = () => {
+    const played = Object.keys(done).length;
+    const avg = played ? Math.round(Object.values(done).reduce((a, r) => a + r.score, 0) / played) : 0;
+    const b = dlg(`<h2>做工环节 <small class="en">Atelier Craft · 可选</small></h2>
+      <p class="note">交付前可以亲手做一遍：每个 10–20 秒，做工分会让报酬最多再加 20%（评价至少一星时生效）。不想玩可以直接交付，不影响评价。</p>
+      <div class="mgpick">${MG.map(m => `<button class="mgcard ${done[m.id] ? 'done' : ''}" data-mg="${m.id}"><span class="ic">${m.icon}</span><b>${m.zh}</b><small>${m.desc}</small>${done[m.id] ? `<em>${done[m.id].score} 分</em>` : '<em>约 15 秒</em>'}</button>`).join('')}</div>
+      ${played ? `<p class="trendhit">做工分 ${avg} · 报酬 +${Math.round(avg * 0.2)}%</p>` : ''}
+      <div class="actions"><button id="mgSkip">${played ? '交付' : '直接交付'}</button></div>`, false);
+    b.querySelectorAll('[data-mg]').forEach(x => x.onclick = () => play(MG.find(m => m.id === x.dataset.mg)));
+    b.querySelector('#mgSkip').onclick = () => deliverNow(played ? { avg, games: MG.filter(m => done[m.id]).map(m => `${m.zh} ${done[m.id].score}`) } : null);
+  };
+  const play = async m => {
+    const b = dlg(`<div class="mg"></div>`, true);
+    b.classList.add('mgdlg');
+    document.getElementById('dlgGame').onclick = null;   // 拖动时松手在画面外不要误关
+    const host = b.querySelector('.mg');
+    const r = await m.play(host);
+    done[m.id] = r;
+    const res = document.createElement('div'); res.className = 'mgres';
+    res.innerHTML = `<span class="stampwrap">${stamp(r.score >= 85 ? '优' : r.score >= 60 ? '良' : '可', m.zh)}</span><b>${r.score} 分</b><small>${esc(r.detail)}</small><button class="pri">好</button>`;
+    host.appendChild(res); sfx.thunk();
+    res.querySelector('button').onclick = menu;
+  };
+  menu();
+}
+function deliverNow(craft) {
   const o = session.order; if (!o) return;
   const c = ctx(), g = gradeOrder(o, c);
   const tm = trendMatch(c), mult = g.stars ? tm.mult : 1;
-  const pay = Math.round(g.pay * mult);
+  const rush = isRush(o) && g.stars > 0;
+  const cm = craft && g.stars ? 1 + craft.avg * 0.002 : 1;
+  const pay = Math.round(g.pay * mult * (rush ? 1.2 : 1) * cm);
   const evSt = g.stars >= 2 ? eventProgress(c) : null, ev = currentEvent();
   const up = earn(pay, g.xp, g.rep);
   profile.delivered++; profile.board = (profile.board || []).filter(b => b.id !== o.id); saveProfile();
   X.saveToWardrobe({ name: `${o.name} · ${orderType(o).occasion}`, stars: g.stars });
   session.order = null; session.mode = 'free'; saveSession();
   renderTop(); renderQuest();
-  const b = dlg(`<div class="result"><div class="rh">${avatarSVG(o.seed, o.gender, 96)}<div><h2>${esc(o.name)} 的评价</h2>${STAR(g.stars)}<p class="say">“${esc(g.quote)}”</p></div></div>
+  const b = dlg(`<div class="result">${g.stars ? `<span class="stampwrap">${stamp(g.stars >= 3 ? '优' : '完成', '裁梦工坊 · 验收')}</span>` : ''}<div class="rh">${avatarSVG(o.seed, o.gender, 96)}<div><h2>${esc(o.name)} 的评价</h2>${STAR(g.stars)}<p class="say">“${esc(g.quote)}”</p></div></div>
     <div class="cols"><div><h3>需求</h3><ul class="chk">${g.res.map(r => `<li class="${r.ok ? 'ok' : ''} ${r.bonus ? 'bonus' : ''}">${esc(r.zh)}</li>`).join('')}</ul></div>
     <div><h3>工艺</h3><ul class="chk">${g.craft.map(r => `<li class="${r.ok ? 'ok' : ''}">${esc(r.zh)}</li>`).join('')}</ul></div></div>
+    ${rush ? `<p class="trendhit">急单加价 ×1.2</p>` : ''}
+    ${craft ? `<p class="trendhit">做工分 ${craft.avg}（${craft.games.map(esc).join(' · ')}）${g.stars ? ` · 报酬 ×${cm.toFixed(2)}` : ''}</p>` : ''}
     ${tm.n ? `<p class="trendhit">潮流加成 ×${mult}：${tm.list.filter(x => x.ok).map(x => esc(x.zh)).join('、')}</p>` : ''}
     ${evSt ? `<p class="trendhit">${esc(ev.zh)} 活动进度 ${evSt.n}/${EVENT_GOAL}${evSt.n >= EVENT_GOAL ? ' · 去广场的潮流公告领奖！' : ''}</p>` : ''}
-    <p class="gain">${COIN}<b>+${pay}</b> · 经验 +${g.xp}${up ? ` · <b class="lvup">升级！${esc(up.zh)} Lv.${up.n}</b>` : ''}</p></div>
+    <p class="gain">${money(pay, '+')} · 经验 +${g.xp}${up ? ` · <b class="lvup">升级！${esc(up.zh)} Lv.${up.n}</b>` : ''}</p></div>
     <div class="actions"><button id="toHub">回到小镇</button><button class="pri" id="next">接下一单</button></div>`, false);
+  if (g.stars) setTimeout(() => sfx.thunk(), 120);
   b.querySelector('#next').onclick = openBoard; b.querySelector('#toHub').onclick = openMap;
 }
 
@@ -203,7 +250,7 @@ export function openCareer() {
   const html = CAREER.map((lv, i) => {
     const st = profile.career[lv.id]; const can = unlocked; unlocked = !!st;
     const head = i === 0 || CAREER[i - 1].ch !== lv.ch ? `<h3>${esc(lv.ch)}</h3>` : '';
-    return `${head}<button class="lvl ${st ? 'done' : ''}" data-lv="${lv.id}" ${can ? '' : 'disabled'}><span class="n">${i + 1}</span><span class="grow"><b>${esc(lv.title)}</b><small>${can ? esc(lv.lesson.slice(0, 38)) + '…' : '完成上一关后解锁'}</small></span>${st ? '<span class="stars">★★★</span>' : `<span class="pay">${COIN}${lv.reward}</span>`}</button>`;
+    return `${head}<button class="lvl ${st ? 'done' : ''}" data-lv="${lv.id}" ${can ? '' : 'disabled'}><span class="n">${i + 1}</span><span class="grow"><b>${esc(lv.title)}</b><small>${can ? esc(lv.lesson.slice(0, 38)) + '…' : '完成上一关后解锁'}</small></span>${st ? '<span class="stars">★★★</span>' : `<span class="pay">${money(lv.reward)}</span>`}</button>`;
   }).join('');
   const b = dlg(`<h2>设计师生涯</h2><p class="note">从学徒做到设计师：每关学一个打版或设计技巧。</p><div class="lvls">${html}</div>`, false);
   b.querySelectorAll('[data-lv]').forEach(x => x.onclick = () => startLevel(x.dataset.lv));
@@ -223,7 +270,7 @@ function finishLevel() {
   if (!first) saveProfile();
   renderTop();
   const i = CAREER.indexOf(lv), next = CAREER[i + 1];
-  const b = dlg(`<div class="result"><h2>关卡完成：${esc(lv.title)}</h2>${STAR(3)}<p class="gain">${first ? `${COIN}<b>+${lv.reward}</b> · 经验 +40` : '已完成过（无重复奖励）'}${up ? ` · <b class="lvup">升级！${esc(up.zh)}</b>` : ''}</p></div>
+  const b = dlg(`<div class="result"><h2>关卡完成：${esc(lv.title)}</h2>${STAR(3)}<p class="gain">${first ? `${money(lv.reward, '+')} · 经验 +40` : '已完成过（无重复奖励）'}${up ? ` · <b class="lvup">升级！${esc(up.zh)}</b>` : ''}</p></div>
     <div class="actions"><button id="lvList">关卡列表</button>${next ? '<button class="pri" id="lvNext">下一关</button>' : ''}</div>`, false);
   b.querySelector('#lvList').onclick = openCareer;
   const n = b.querySelector('#lvNext'); if (n) n.onclick = () => startLevel(next.id);
@@ -256,7 +303,7 @@ function submitWeek() {
   d.hidden = false;
   d.innerHTML = `<h2>${esc(th.zh)} · 评审</h2><div class="jscore">${R.scores.map((j, i) => `<div style="animation-delay:${0.4 + i * 0.9}s">${judgeSVG(j, 46)}<b>${esc(j.zh)}</b><span class="big">${j.s.toFixed(1)}</span><small>“${esc(j.say)}”</small></div>`).join('')}</div>
     <ol class="board" style="animation-delay:3.3s">${R.board.map(r => `<li class="${r.me ? 'me' : ''}"><span>${esc(r.name)}</span><b>${r.s.toFixed(1)}</b></li>`).join('')}</ol>
-    <p class="gain" style="animation-delay:3.6s">第 ${R.rank} 名 · ${COIN}<b>+${R.prize}</b> · 经验 +${R.xp}${up ? ` · <b class="lvup">升级！${esc(up.zh)}</b>` : ''}</p>
+    <p class="gain" style="animation-delay:3.6s">第 ${R.rank} 名 · ${money(R.prize, '+')} · 经验 +${R.xp}${up ? ` · <b class="lvup">升级！${esc(up.zh)}</b>` : ''}</p>
     <div class="actions"><button id="rwEnd" class="pri">结束走秀</button></div>`;
   d.insertAdjacentHTML('afterbegin', '<button class="ovx sm" aria-label="结束走秀" title="关闭（Esc）">✕</button>');
   d.querySelector('#rwEnd').onclick = d.querySelector('.ovx').onclick = () => endRunway();
@@ -292,7 +339,7 @@ export function renderQuest() {
     const o = session.order, t = orderType(o), c = ctx();
     const res = t.checks.map(k => { let ok = false; try { ok = !!k.t(c); } catch (e) { /* */ } return { zh: k.zh, ok, bonus: k.bonus }; });
     res.push({ zh: `号型 ${o.sizeId}`, ok: c.sizeId === o.sizeId && c.gender === o.gender });
-    html = `<div class="qh">${avatarSVG(o.seed, o.gender, 44)}<div><b>${esc(o.name)}</b><small>${esc(t.occasion)} · ${COIN}${o.pay}</small></div></div><p class="say">“${linkify(t.say)}”</p><ul class="chk">${res.map(li).join('')}</ul>
+    html = `<div class="qh">${avatarSVG(o.seed, o.gender, 44)}<div><b>${esc(o.name)}</b>${isRush(o) ? stamp('急', '急单', 'rush') : ''}<small>${esc(t.occasion)} · ${money(o.pay)}</small></div></div><p class="say">“${linkify(t.say)}”</p><ul class="chk">${res.map(li).join('')}</ul>
       <div class="qa"><button data-q="drop">放弃</button><button data-q="vault" title="用以前做好的纸样直接交付">从仓库选</button><button class="pri" data-q="deliver">交付成衣</button></div>`;
   } else if (session.mode === 'career' && session.careerId) {
     const st = careerStatus(session.careerId, ctx());
@@ -330,7 +377,7 @@ const dyeDot = hex => `<i style="background:${hex}"></i>`;
 export function openShop(tab = 'fabric', focus = null) {
   const L = level();
   const item = (img, name, sub, owned, btn, id) => `<div class="item ${focus === id ? 'focus' : ''}">${img}<b>${esc(name)}</b><small>${esc(sub)}</small>${owned ? '<span class="own">已拥有</span>' : btn}</div>`;
-  const price = (attr, id, p) => `<button class="pri" ${attr}="${id}" ${profile.coins < p ? 'disabled' : ''}>${COIN}${p}</button>`;
+  const price = (attr, id, p) => `<button class="pri" ${attr}="${id}" ${profile.coins < p ? 'disabled' : ''}>${money(p)}</button>`;
   let body = '';
   if (tab === 'fabric') body = FABRIC_GROUPS.map(([g, gz]) => { const L = shopFabrics().filter(f => (f.group || 'special') === g); return L.length ? `<h4 class="shg">${gz}</h4>` + L.map(f => item(`<img src="${fabricThumb(f.id)}" alt="">`, f.zh, f.note, canUseFabric(f.id), price('data-buyf', f.id, f.price), f.id)).join('') : ''; }).join('');
   if (tab === 'trim') body = [...TRIM_GROUPS.map(([g, gz]) => [gz, TRIMS.filter(t => t.group === g)]), ['沿边装饰', EDGE_TRIMS]].map(([gz, L]) => { L = L.filter(t => TRIM_PRICE[t.id]); return L.length ? `<h4 class="shg">${gz}</h4>` + L.map(t => item(`<img src="${EDGE_TRIMS.includes(t) ? edgeThumb(t.id) : trimThumb(t.id)}" alt="">`, t.zh, EDGE_TRIMS.includes(t) ? '沿边装饰' : '点状配饰', canUseTrim(t.id), price('data-buyt', t.id, TRIM_PRICE[t.id]), t.id)).join('') : ''; }).join('');
@@ -338,7 +385,7 @@ export function openShop(tab = 'fabric', focus = null) {
     + item(`<svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#f4ece1"/><path d="M50 18 c24 0 38 16 38 30 c0 10 -8 12 -16 10 c-8 -2 -12 4 -8 10 c4 8 -2 14 -14 14 c-22 0 -38 -16 -38 -32 c0 -18 16 -32 38 -32 z" fill="#efe3cf" stroke="#a27e5e" stroke-width="2"/>${['#c4587a', '#e6b85c', '#3e5f8a', '#7fa977', '#9a7cc8'].map((c, i) => `<circle cx="${30 + i * 10}" cy="${34 + (i % 2) * 10}" r="6" fill="${c}"/>`).join('')}</svg>`, '自由调色盘', '解锁任意颜色（取色器）', canFreeColor(), price('data-buyd', 'palette', PALETTE_PRICE), 'palette');
   if (tab === 'garment') body = GARMENTS.map(g => item(X.garmentThumb(g.id), g.zh, `${g.gender === 'female' ? '女装' : '男装'} · Lv.${GARMENT_LEVEL[g.id]} 自动解锁`, canUseGarment(g.id), GARMENT_PRICE[g.id] ? price('data-buyg', g.id, GARMENT_PRICE[g.id]) : '', g.id)).join('');
   const tabs = [['fabric', '面料'], ['garment', '服型纸样'], ['trim', '配饰'], ['dye', '染料']];
-  const b = dlg(`<h2>时尚商城</h2><p class="note">${COIN} <b>${profile.coins}</b> · ${esc(L.zh)} Lv.${L.n}。接单、闯关、时装周都能赚金币；服型可以等升级解锁，也可以提前买纸样。</p>
+  const b = dlg(`<h2>时尚商城</h2><p class="note">${money(profile.coins)} · ${esc(L.zh)} Lv.${L.n}。接单、闯关、时装周都能赚纽扣；服型可以等升级解锁，也可以提前买纸样。</p>
     <div class="seg" id="shopTab">${tabs.map(([k, v]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${v}</button>`).join('')}</div>
     <div class="shop">${body}</div>`);
   b.querySelectorAll('#shopTab button').forEach(x => x.onclick = () => openShop(x.dataset.t));
@@ -361,14 +408,14 @@ export function openDyeHouse() {
   };
   const draw = () => {
     const hex = mixHex();
-    const b = dlg(`<h2>染坊</h2><p class="note">选两种已有的染料，拖动比例调出新颜色。每次调色 ${COIN}${MIX_PRICE}，新颜色会加入你的染料库，可在「面料」面板使用。</p>
+    const b = dlg(`<h2>染坊</h2><p class="note">选两种已有的染料，拖动比例调出新颜色。每次调色 ${money(MIX_PRICE)}，新颜色会加入你的染料库，可在「面料」面板使用。</p>
       <div class="mix"><div>
         <h3>染料 A</h3><div class="dyes">${dyes.map((d, i) => `<button data-a="${i}" class="${d === a ? 'sel' : ''}">${dyeDot(d.hex)}${esc(d.zh)}</button>`).join('')}</div>
         <h3>染料 B</h3><div class="dyes">${dyes.map((d, i) => `<button data-c="${i}" class="${d === c ? 'sel' : ''}">${dyeDot(d.hex)}${esc(d.zh)}</button>`).join('')}</div>
         <div class="row"><span>A ← 比例 → B</span><input type="range" id="mixT" min="0" max="1" step="0.05" value="${t}"><output>${Math.round(t * 100)}%</output></div>
         <div class="row"><span>命名</span><input type="text" id="mixName" value="${esc(a.zh.slice(0, 2) + c.zh.slice(0, 2))}" style="grid-column:span 2"></div>
       </div><div><div class="pv" id="mixPv" style="background-image:url(${fabricThumb(state.fabric.id, { color: hex })})"></div><p class="note" style="text-align:center">${hex.toUpperCase()}</p></div></div>
-      <div class="actions"><button id="mixApply">直接染当前衣服</button><button class="pri" id="mixSave" ${profile.coins < MIX_PRICE ? 'disabled' : ''}>${COIN}${MIX_PRICE} 调色并入库</button></div>`);
+      <div class="actions"><button id="mixApply">直接染当前衣服</button><button class="pri" id="mixSave" ${profile.coins < MIX_PRICE ? 'disabled' : ''}>${money(MIX_PRICE)} 调色并入库</button></div>`);
     b.querySelectorAll('[data-a]').forEach(x => x.onclick = () => { a = dyes[+x.dataset.a]; draw(); });
     b.querySelectorAll('[data-c]').forEach(x => x.onclick = () => { c = dyes[+x.dataset.c]; draw(); });
     b.querySelector('#mixT').onchange = e => { t = +e.target.value; draw(); };
@@ -381,7 +428,7 @@ export function openDyeHouse() {
       profile.owned.mixed.push(d); saveProfile(); renderTop(); return d;
     };
     b.querySelector('#mixSave').onclick = () => { const d = save(); if (d) { X.toast(`调出了「${d.zh}」`); X.refresh(); openDyeHouse(); } };
-    b.querySelector('#mixApply').onclick = () => { const d = save(); if (d) { X.setColor(d.hex); X.toast(`已用「${d.zh}」染色`); closeDlg(); closeMap(); } else X.toast('金币不足'); };
+    b.querySelector('#mixApply').onclick = () => { const d = save(); if (d) { X.setColor(d.hex); X.toast(`已用「${d.zh}」染色`); closeDlg(); closeMap(); } else X.toast('纽扣不足'); };
   };
   draw();
 }
@@ -412,10 +459,10 @@ export function openCafe() {
   const d = new Date(), idx = (d.getFullYear() * 400 + d.getMonth() * 31 + d.getDate());
   const theme = THEMES[idx % THEMES.length], tip = PATTERN_TIPS[idx % PATTERN_TIPS.length];
   const b = dlg(`<h2>咖啡馆</h2><p class="note">喝杯咖啡，看看今天的灵感。</p>
-    <div class="cafe"><div class="tipc"><h3>今日奖励</h3><p>连续来访 ${profile.streak || 0} 天。每天来一次可领金币，连续来访奖励更多。</p>
-      <button class="pri" id="claim" ${can ? '' : 'disabled'}>${can ? '领取今日金币' : '今天已经领过了'}</button></div>
+    <div class="cafe"><div class="tipc"><h3>今日奖励</h3><p>连续来访 ${profile.streak || 0} 天。每天来一次可领纽扣，连续来访奖励更多。</p>
+      <button class="pri" id="claim" ${can ? '' : 'disabled'}>${can ? '领取今日纽扣' : '今天已经领过了'}</button></div>
     <div class="tipc"><h3>今日灵感 · ${esc(theme.zh)}</h3><i style="display:block;height:44px;border-radius:10px;background:linear-gradient(135deg,${theme.palette.join(',')})"></i><p>${esc(theme.desc)}</p><button id="goWeek">去秀场挑战这个主题</button></div>
     <div class="tipc" style="grid-column:1/-1"><h3>打版师小贴士</h3><p>${esc(tip)}</p></div></div>`, false);
-  b.querySelector('#claim').onclick = () => { const c = claimDaily(); if (c) { X.toast(`领取了 ${c} 金币`); renderTop(); openCafe(); } };
+  b.querySelector('#claim').onclick = () => { const c = claimDaily(); if (c) { X.toast(`领取了 ${c} 纽扣`); renderTop(); openCafe(); } };
   b.querySelector('#goWeek').onclick = openWeek;
 }

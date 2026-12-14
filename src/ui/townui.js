@@ -1,3 +1,4 @@
+import { money, moneyText, tape, PIN, CHALK_TICK, stamp as inkStamp } from './motif.js';
 // 小镇新地点的界面：品牌精品店（创立品牌、发布系列）、旅行车站与城市集市、潮流公告
 import { state, saveWardrobe } from '../core/store.js';
 import { profile, saveProfile, earn, level, ownedDyes, buy } from '../game/progress.js';
@@ -6,7 +7,7 @@ import { CITIES, cityById, cityFabrics, visited, canTravel, buyTicket, stamp, ci
 import { weekTrend, currentEvent, eventState, EVENT_GOAL, trendMatch, eventMatch } from '../game/trends.js';
 import { ctxFromSummary } from '../game/context.js';
 import { fabricThumb } from '../render/thumbs.js';
-import { dlg, closeDlg, closeMap, renderTop, COIN, toastX, refreshX } from './hud.js';
+import { dlg, closeDlg, closeMap, renderTop, toastX, refreshX } from './hud.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = n => n.toLocaleString('zh-CN');
@@ -59,7 +60,7 @@ export function openBoutique() {
     <div class="cafe"><div class="tipc"><h3>发布新系列</h3><p>从衣橱挑 3–5 件<b>没发布过</b>的作品，布置橱窗、定价，然后看一周销量。符合本周潮流和季节活动的作品卖得更好。</p>
       <p class="note">可用作品：${avail.length} 件${avail.length < 3 ? '（不够 3 件：去接单、参加时装周，或在「工作室」面板保存作品）' : ''}</p>
       <button class="pri" id="bNewL" ${avail.length < 3 ? 'disabled' : ''}>开始策划系列</button></div>
-    <div class="tipc"><h3>往季系列</h3>${last.length ? `<ul class="hist">${last.slice(0, 6).map(L => `<li><b>${esc(L.name)}</b><span>${L.looks.length} 款 · 售出 ${L.looks.reduce((s, l) => s + l.units, 0)} 件 · ${COIN}${L.coins}</span></li>`).join('')}</ul>` : '<p class="note">还没有发布过系列。</p>'}</div></div>
+    <div class="tipc"><h3>往季系列</h3>${last.length ? `<ul class="hist">${last.slice(0, 6).map(L => `<li><b>${esc(L.name)}</b><span>${L.looks.length} 款 · 售出 ${L.looks.reduce((s, l) => s + l.units, 0)} 件 · ${money(L.coins)}</span></li>`).join('')}</ul>` : '<p class="note">还没有发布过系列。</p>'}</div></div>
     <div class="actions"><button id="bEdit">修改品牌</button></div>`);
   box.querySelector('#bNewL').onclick = () => launchWizard();
   box.querySelector('#bEdit').onclick = () => brandSetup(b);
@@ -148,10 +149,10 @@ function launch(items, W) {
   const b = dlg(`<h2>「${esc(R.name)}」发售一周</h2><p class="note">${esc(profile.brand.name)} · 橱窗客流 ×${R.winMult.toFixed(2)}</p>
     <div class="sales"><svg viewBox="0 0 420 170" class="bars" role="img" aria-label="每日营业额">${R.daily.map((v, i) => `<g><rect x="${14 + i * 58}" y="${140 - v / max * 120}" width="40" height="${v / max * 120}" rx="6" fill="url(#bg)" style="animation-delay:${i * 0.12}s"/><text x="${34 + i * 58}" y="158" text-anchor="middle" font-size="11" fill="#86707b">${days[i]}</text><text x="${34 + i * 58}" y="${134 - v / max * 120}" text-anchor="middle" font-size="10" fill="#7a3f58">¥${v >= 10000 ? (v / 10000).toFixed(1) + '万' : fmt(v)}</text></g>`).join('')}
       <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e481a1"/><stop offset="1" stop-color="#c58be0"/></linearGradient></defs></svg>
-      <div class="kpis"><div><small>营业额</small><b>¥${fmt(R.revenue)}</b></div><div><small>利润</small><b>¥${fmt(R.profit)}</b></div><div><small>新增粉丝</small><b>+${fmt(R.fans)}</b></div><div><small>品牌分成</small><b>${COIN}+${R.coins}</b></div></div></div>
+      <div class="kpis"><div><small>营业额</small><b>¥${fmt(R.revenue)}</b></div><div><small>利润</small><b>¥${fmt(R.profit)}</b></div><div><small>新增粉丝</small><b>+${fmt(R.fans)}</b></div><div><small>品牌分成</small><b>${money(R.coins, '+')}</b></div></div></div>
     <div class="looks">${R.looks.map(l => `<div class="lk ${l === R.best ? 'best' : ''}"><img src="${l.img}" alt=""><b>${esc(l.name)}</b><small>¥${l.price} · 售出 ${l.units} 件</small>${l === R.best ? '<em>爆款</em>' : ''}</div>`).join('')}</div>
     <h3>评价</h3><ul class="reviews">${R.reviews.map(r => `<li><b>${esc(r.who)}</b>${esc(r.say)}</li>`).join('')}</ul>
-    <p class="gain">${COIN}<b>+${R.coins}</b> · 经验 +${40 + items.length * 10}${evAdd ? ` · ${esc(ev.zh)}进度 +${evAdd}` : ''}${up ? ` · <b class="lvup">升级！${esc(up.zh)}</b>` : ''}</p>
+    <p class="gain">${money(R.coins, '+')} · 经验 +${40 + items.length * 10}${evAdd ? ` · ${esc(ev.zh)}进度 +${evAdd}` : ''}${up ? ` · <b class="lvup">升级！${esc(up.zh)}</b>` : ''}</p>
     <div class="actions"><button id="bBack">回精品店</button></div>`);
   b.querySelector('#bBack').onclick = openBoutique;
 }
@@ -164,7 +165,7 @@ export function openStation() {
       const ok = visited(c.id), can = canTravel(c);
       return `<div class="city ${ok ? 'have' : ''}">${citySVG(c, 320, 180)}<div class="cb"><b>${c.zh} <small>${esc(c.en)}</small></b><p>${esc(c.desc)}</p>
         <div class="cf">${cityFabrics(c.id).map(f => `<img src="${fabricThumb(f.id)}" alt="${esc(f.zh)}" title="${esc(f.zh)}">`).join('')}${c.dyes.map(d => `<i style="background:${d.hex}" title="${esc(d.zh)}"></i>`).join('')}</div>
-        ${ok ? `<button class="pri" data-go="${c.id}">出发去${c.zh}</button>` : can ? `<button class="pri" data-buy="${c.id}" ${profile.coins < c.ticket ? 'disabled' : ''}>${COIN}${c.ticket} 买通行证</button>` : `<button disabled>Lv.${c.lv} 解锁</button>`}</div></div>`;
+        ${ok ? `<button class="pri" data-go="${c.id}">出发去${c.zh}</button>` : can ? `<button class="pri" data-buy="${c.id}" ${profile.coins < c.ticket ? 'disabled' : ''}>${money(c.ticket)} 买通行证</button>` : `<button disabled>Lv.${c.lv} 解锁</button>`}</div></div>`;
     }).join('')}</div>
     <h3>旅行邮票册</h3><div class="stamps">${st.length ? st.slice(-14).reverse().map(s => `<span title="${new Date(s.t).toLocaleDateString('zh-CN')}">${stampSVG(cityById(s.city), 56)}</span>`).join('') : '<p class="note">每到一座城市，都会盖一枚邮戳。</p>'}</div>`);
   b.querySelectorAll('[data-buy]').forEach(x => x.onclick = () => { const c = cityById(x.dataset.buy); if (buyTicket(c)) { renderTop(); toastX(`拿到了去${c.zh}的通行证！`); openCity(c.id); } });
@@ -176,9 +177,9 @@ export function openCity(id) {
   const fabs = cityFabrics(id);
   const ownF = f => profile.sandbox || profile.owned.fabrics.includes(f.id), ownD = d => profile.sandbox || profile.owned.dyes.includes(d.id);
   const b = dlg(`<div class="cityhead">${citySVG(c, 900, 200)}<div class="greet"><b>${esc(c.greet.split('：')[0])}</b><span>${esc(c.greet.split('：')[1] || '')}</span></div></div>
-    <h2>${c.zh}集市</h2><p class="note">${COIN} ${profile.coins}${first ? ' · 新邮戳已盖到邮票册' : ''}</p>
-    <h3>特产面料</h3><div class="shop">${fabs.map(f => `<div class="item"><img src="${fabricThumb(f.id)}" alt=""><b>${esc(f.zh)}</b><small>${esc(f.note)} · 评判时算作「${esc({ satin: '缎面', jacquard: '提花织锦', crepe: '双绉', lace: '蕾丝', taffeta: '塔夫绸', tweed: '粗花呢', linen: '亚麻', wool: '羊毛呢', leather: '皮革' }[f.family] || f.family)}」</small>${ownF(f) ? '<span class="own">已拥有</span>' : `<button class="pri" data-bf="${f.id}" ${profile.coins < f.price ? 'disabled' : ''}>${COIN}${f.price}</button>`}</div>`).join('')}</div>
-    <h3>限定染料</h3><div class="shop">${c.dyes.map(d => `<div class="item"><svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#f4ece1"/><path d="M28 30 h44 l-6 52 q-16 8 -32 0 z" fill="#c9b8a6"/><ellipse cx="50" cy="30" rx="22" ry="7" fill="${d.hex}"/><path d="M30 42 h40 l-4 38 q-16 7 -32 0 z" fill="${d.hex}" opacity=".9"/></svg><b>${esc(d.zh)}</b><small>${d.hex.toUpperCase()} · ${c.zh}限定</small>${ownD(d) ? '<span class="own">已拥有</span>' : `<button class="pri" data-bd="${d.id}" ${profile.coins < d.price ? 'disabled' : ''}>${COIN}${d.price}</button>`}</div>`).join('')}</div>
+    <h2>${c.zh}集市</h2><p class="note">${money(profile.coins)}${first ? ' · 新邮戳已盖到邮票册' : ''}</p>
+    <h3>特产面料</h3><div class="shop">${fabs.map(f => `<div class="item"><img src="${fabricThumb(f.id)}" alt=""><b>${esc(f.zh)}</b><small>${esc(f.note)} · 评判时算作「${esc({ satin: '缎面', jacquard: '提花织锦', crepe: '双绉', lace: '蕾丝', taffeta: '塔夫绸', tweed: '粗花呢', linen: '亚麻', wool: '羊毛呢', leather: '皮革' }[f.family] || f.family)}」</small>${ownF(f) ? '<span class="own">已拥有</span>' : `<button class="pri" data-bf="${f.id}" ${profile.coins < f.price ? 'disabled' : ''}>${money(f.price)}</button>`}</div>`).join('')}</div>
+    <h3>限定染料</h3><div class="shop">${c.dyes.map(d => `<div class="item"><svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#f4ece1"/><path d="M28 30 h44 l-6 52 q-16 8 -32 0 z" fill="#c9b8a6"/><ellipse cx="50" cy="30" rx="22" ry="7" fill="${d.hex}"/><path d="M30 42 h40 l-4 38 q-16 7 -32 0 z" fill="${d.hex}" opacity=".9"/></svg><b>${esc(d.zh)}</b><small>${d.hex.toUpperCase()} · ${c.zh}限定</small>${ownD(d) ? '<span class="own">已拥有</span>' : `<button class="pri" data-bd="${d.id}" ${profile.coins < d.price ? 'disabled' : ''}>${money(d.price)}</button>`}</div>`).join('')}</div>
     <div class="actions"><button id="cBack">回车站</button><button id="cHome">回小镇</button></div>`);
   b.classList.add('citydlg');
   b.querySelectorAll('[data-bf]').forEach(x => x.onclick = () => { const f = fabs.find(q => q.id === x.dataset.bf); if (buy('fabrics', f.id, f.price)) { renderTop(); refreshX(); toastX(`买到了 ${f.zh}！在「面料」面板里使用`); openCity(id); } });
@@ -202,8 +203,8 @@ export function openTrends(designCtxNow) {
     ${ev ? `<div class="evcard" style="--e1:${ev.palette[0]};--e2:${ev.palette[1]};--e3:${ev.palette[2]}"><div><small>季节活动 · ${ev.from[0]}月${ev.from[1]}日 – ${ev.to[0]}月${ev.to[1]}日</small><h3>${esc(ev.zh)}</h3><p>${esc(ev.desc)}</p>
       <ul class="chk">${ev.checks.map((k, i) => `<li class="${em && em.list[i].ok ? 'ok' : ''}">${esc(k.zh)}</li>`).join('')}</ul></div>
       <div class="evp"><b>${st.n}/${EVENT_GOAL}</b><small>交付或发售 ${EVENT_GOAL} 件全部符合的作品</small>
-      <button class="pri" id="evClaim" ${st.n >= EVENT_GOAL && !st.claimed ? '' : 'disabled'}>${st.claimed ? '已领取' : `${COIN}${ev.reward} 领取奖励`}</button></div></div>` : '<p class="note">现在没有进行中的季节活动。</p>'}
+      <button class="pri" id="evClaim" ${st.n >= EVENT_GOAL && !st.claimed ? '' : 'disabled'}>${st.claimed ? '已领取' : `${money(ev.reward)} 领取奖励`}</button></div></div>` : '<p class="note">现在没有进行中的季节活动。</p>'}
     <div class="actions"><button id="trGo" class="pri">去工作室按潮流设计</button></div>`);
-  const cl = b.querySelector('#evClaim'); if (cl) cl.onclick = () => { st.claimed = true; earn(ev.reward, 60, 2); saveProfile(); renderTop(); toastX(`领取了${ev.zh}奖励 ${ev.reward} 金币！`); openTrends(designCtxNow); };
+  const cl = b.querySelector('#evClaim'); if (cl) cl.onclick = () => { st.claimed = true; earn(ev.reward, 60, 2); saveProfile(); renderTop(); toastX(`领取了${ev.zh}奖励 ${ev.reward} 纽扣！`); openTrends(designCtxNow); };
   b.querySelector('#trGo').onclick = () => { closeDlg(); closeMap(); };
 }

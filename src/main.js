@@ -18,6 +18,7 @@ import { loadProfile, canUseFabric, canUseTrim, canUseGarment, profile } from '.
 import { initHUD, renderTop, openShop, openMap, photoFromStudio, dlg, closeDlg, closeMap, endRunway } from './ui/hud.js';
 import { leavePhoto, photoOpen } from './ui/photo.js';
 import { isPhone, isTouch, sideIsDrawer } from './ui/device.js';
+import * as sfx from './ui/sfx.js';
 import { designSummary, designCtx } from './game/context.js';
 import { SYSTEMS } from './patterns/systems.js';
 const SYSTEM_NAMES = Object.fromEntries(SYSTEMS.map(s => [s.id, s.zh]));
@@ -463,6 +464,7 @@ function dropAmount(G) {
 }
 let autoRedressed = null;
 function runFitCheck(manual = false) {
+  if (!manual && G && !G.transferred && G.steamed !== true) { G.steamed = true; sfx.steam(); }
   // 改纸样后 3D 沿用旧状态时，衣服偶尔会滑下来：自动按新纸样重新穿一次
   if (G && G.transferred && autoRedressed !== G && dropAmount(G) > 6) {
     autoRedressed = G; redress('衣服滑下来了：已按当前纸样自动重新穿上'); return;
@@ -591,6 +593,12 @@ function bindUI() {
   $('#rotateOk').onclick = () => { document.documentElement.classList.add('portrait-ok'); try { sessionStorage.setItem('atelier.portraitOk', '1'); } catch (_) {} };
   // ---- 顶栏放不下的按钮也能从「⋯」菜单进入 ----
   $('#mVault').onclick = () => openVault();
+  // 音效开关（⋯ 菜单）
+  const sndBtn = $('#mSound'); const sndLabel = () => { sndBtn.textContent = sfx.soundOn() ? '音效：开' : '音效：关'; };
+  sndLabel(); sndBtn.onclick = () => { sfx.setSound(!sfx.soundOn()); sndLabel(); if (sfx.soundOn()) sfx.pin(); };
+  document.addEventListener('change', e => { if (e.target.matches && e.target.matches('input[type=checkbox]') && e.target.checked) sfx.pin(); }, true);
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button.pri, .tabs button, .seg button'); if (b && !b.closest('.mg')) sfx.tap(); }, true);
+  $('#bSew').addEventListener('click', () => sfx.sew(8, 0.08));
   $('#mImport').onclick = () => $('#bImport').click();
   $('#mExport').onclick = () => $('#bExport').click();
   $('#mShop').onclick = () => openShop();

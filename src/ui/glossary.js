@@ -7,7 +7,7 @@ import { DYES, canUseFabric, canUseTrim, canUseGarment, GARMENT_LEVEL, ownedDyes
 import { CITIES, visited } from '../game/travel.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const COIN = '✦';
+import { moneyText } from './motif.js';
 
 // ---------- 词条 ----------
 // 每个词条：words（会被识别的写法）→ targets（可能对应的若干个东西）
@@ -110,7 +110,7 @@ function describe(t) {
     const r = { name: f.zh, sub: f.note || f.en, where: `左侧「面料」页 → 「${f.zh}」` };
     if (ok) return { ...r, status: 'ok', actions: [['直接换上', () => { api.setFabric({ id: f.id }); hide(); }], ['带我去', () => go('fabric', `[data-f="${f.id}"]`)]] };
     if (f.city) return { ...r, status: 'travel', where: `只在 ${CITY[f.city]} 的面料市场能买到`, actions: [[visited(f.city) ? `去${CITY[f.city]}` : '去火车站买票', () => { hide(); visited(f.city) ? api.openCity(f.city) : api.openStation(); }]] };
-    return { ...r, status: 'buy', where: `时尚商城 → 面料，${COIN}${f.price}`, actions: [['去商城购买', () => { hide(); api.openShop('fabric', f.id); }]] };
+    return { ...r, status: 'buy', where: `时尚商城 → 面料，${moneyText(f.price)}`, actions: [['去商城购买', () => { hide(); api.openShop('fabric', f.id); }]] };
   }
   if (t.kind === 'print') {
     const p = PRINTS.find(x => x.id === t.id);
@@ -120,13 +120,13 @@ function describe(t) {
     const x = TRIMS.find(q => q.id === t.id), ok = canUseTrim(x.id);
     const r = { name: x.zh, sub: '点放配件：选中后在 2D 衣片上点一下放置', where: `左侧「配件」页 → 「${x.zh}」` };
     if (ok) return { ...r, status: 'ok', actions: [['带我去', () => { go('trim', `[data-tt="${x.id}"]`, true); }]] };
-    return { ...r, status: 'buy', where: `时尚商城 → 配件，${COIN}${TRIM_PRICE[x.id]}`, actions: [['去商城购买', () => { hide(); api.openShop('trim', x.id); }]] };
+    return { ...r, status: 'buy', where: `时尚商城 → 配件，${moneyText(TRIM_PRICE[x.id])}`, actions: [['去商城购买', () => { hide(); api.openShop('trim', x.id); }]] };
   }
   if (t.kind === 'edge') {
     const x = EDGE_TRIMS.find(q => q.id === t.id), ok = canUseTrim(x.id);
     const r = { name: x.zh, sub: '沿边装饰：自动贴着一整条边（下摆 / 领口 / 袖口 / 腰线）', where: `左侧「配件」页 → 沿边装饰 → 「${x.zh}」` };
     if (ok) return { ...r, status: 'ok', actions: [['带我去', () => go('trim', `[data-et="${x.id}"]`)]] };
-    return { ...r, status: 'buy', where: `时尚商城 → 配件，${COIN}${TRIM_PRICE[x.id]}`, actions: [['去商城购买', () => { hide(); api.openShop('trim', x.id); }]] };
+    return { ...r, status: 'buy', where: `时尚商城 → 配件，${moneyText(TRIM_PRICE[x.id])}`, actions: [['去商城购买', () => { hide(); api.openShop('trim', x.id); }]] };
   }
   if (t.kind === 'garment') {
     const g = GARMENTS.find(q => q.id === t.id); if (!g) return null;

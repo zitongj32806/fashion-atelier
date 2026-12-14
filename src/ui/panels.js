@@ -1,3 +1,4 @@
+import { money, moneyText, COIN, tape, PIN, stamp, CHALK_TICK } from './motif.js';
 // 左侧面板：服型 / 面料 / 配件 / 衣片 / 物理 / 人台 / 挑战
 import { state, pieceById, removeWardrobe } from '../core/store.js';
 import { toDisplay, fromDisplay, unitLabel, unitStep, fmt } from '../core/units.js';
@@ -12,7 +13,6 @@ import { TRIM_PRICE } from '../render/trims.js';
 import { session, openHub, openBoard, openCareer, openWeek, openShop, openDyeHouse, photoFromStudio } from './hud.js';
 import { openBoutique, openStation, openTrends } from './townui.js';
 import { designCtx } from '../game/context.js';
-const COIN = '<svg class="coin" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.5" fill="#e6b85c" stroke="#b8894f" stroke-width="1.5"/><path d="M7 10.5 L10 6 L13 10.5 L10 14 Z" fill="#fff6dc"/></svg>';
 import { bbox } from '../core/geom.js';
 import { SEAM_COLORS, SEAM_NAMES } from '../export/layout.js';
 
@@ -117,12 +117,12 @@ function fabric() {
     <div class="bigsw"><img src="${cur}" alt="当前面料预览"><div><b>${esc(fab.zh)}</b> <small style="color:var(--mute)">${esc(fab.en)}</small><p class="note" style="margin:4px 0">${esc(fab.note)}</p><div class="kv"><span>克重</span><b>${fab.gsm} g/m²</b><span>厚度</span><b>${fab.thick} mm</b><span>弯曲刚度</span><b>${fab.phys.bend}</b><span>光泽</span><b>${fab.metal > 0.5 ? '金属闪光' : fab.sheen > 0.7 ? '高' : fab.sheen > 0.3 ? '中' : '哑光'}</b></div></div></div>
     <div class="chips fgc">${[['all', '全部'], ...FABRIC_GROUPS].map(([g, gz]) => `<button data-fg="${g}" class="${fgrp === g ? 'on' : ''}">${gz}</button>`).join('')}</div>
     <div class="sw">${sw}</div>
-    <p class="note">带价格的面料可以在「市场」用金币购买（沙盒模式全部解锁）。</p>
+    <p class="note">带价格的面料可以在「市场」用纽扣购买（沙盒模式全部解锁）。</p>
     <h3>旅行特产</h3><div class="sw">${swc}</div>
     <p class="note">只能在小镇车站出发、到当地集市购买。</p>
     <h3>染色</h3>
     <p class="note">用染料库里的颜色染布。更多染料在「时尚商城」购买，或去「染坊」自己调。</p>
-    <div class="dyes" id="dyeMain"><button data-dye="" class="${!f.color ? 'sel' : ''}"><i style="background:${fab.color}"></i>本色</button>${ownedDyes().map(d => `<button data-dye="${d.hex}" class="${f.color === d.hex ? 'sel' : ''}"><i style="background:${d.hex}"></i>${esc(d.zh)}</button>`).join('')}${DYES.filter(d => d.price && !ownedDyes().includes(d)).slice(0, 4).map(d => `<button data-dyebuy="${d.id}" class="locked"><i style="background:${d.hex}"></i>${esc(d.zh)}<span class="lockb">${COIN}${d.price}</span></button>`).join('')}</div>
+    <div class="dyes" id="dyeMain"><button data-dye="" class="${!f.color ? 'sel' : ''}"><i style="background:${fab.color}"></i>本色</button>${ownedDyes().map(d => `<button data-dye="${d.hex}" class="${f.color === d.hex ? 'sel' : ''}"><i style="background:${d.hex}"></i>${esc(d.zh)}</button>`).join('')}${DYES.filter(d => d.price && !ownedDyes().includes(d)).slice(0, 4).map(d => `<button data-dyebuy="${d.id}" class="locked"><i style="background:${d.hex}"></i>${esc(d.zh)}<span class="lockb">${money(d.price)}</span></button>`).join('')}</div>
     ${canFreeColor() ? `<div class="row"><span>自由调色</span><input type="color" id="fCol" value="${f.color || fab.color}"><output></output></div>` : '<div class="row2"><button id="fPal">解锁自由调色盘</button><button id="fDye">去染坊调色</button></div>'}
     <h3>印花</h3>
     <div class="chips">${PRINTS.map(p => `<button data-pr="${p.id}" class="${f.print === p.id ? 'on' : ''}">${p.zh}</button>`).join('')}</div>
@@ -153,13 +153,13 @@ function trim() {
   const t = state.sel.trim;
   const list = state.trims.map((x, i) => { const pc = pieceById(x.piece); const d = TRIMS.find(q => q.id === x.type); return `<div class="li ${x === t ? 'on' : ''}" data-ti="${i}"><span class="dot" style="background:${x.color || d?.color || '#ccc'}"></span><span class="grow">${esc(d?.zh || x.type)} · ${esc(pc?.zh || '')}${x.inst === 'mirror' ? '（另一侧）' : ''}</span><button data-tdel="${i}" aria-label="删除">✕</button></div>`; }).join('');
   return `<h3>点状配件</h3><p class="note">选择配件后，2D 窗口自动切换到「配件」工具，点击衣片即可放置，可拖动调整位置。</p>
-    ${TRIM_GROUPS.map(([g, gz]) => { const L = TRIMS.filter(x => x.group === g); return `<p class="tgh">${gz}</p><div class="tgrid">${L.map(x => { const ok = canUseTrim(x.id); return `<button data-tt="${x.id}" class="${state.trimType === x.id ? 'on' : ''} ${ok ? '' : 'locked'}"><img src="${trimThumb(x.id)}" alt="">${esc(x.zh)}${ok ? '' : `<span class="lockb">${COIN}${TRIM_PRICE[x.id]}</span>`}</button>`; }).join('')}</div>`; }).join('')}
+    ${TRIM_GROUPS.map(([g, gz]) => { const L = TRIMS.filter(x => x.group === g); return `<p class="tgh">${gz}</p><div class="tgrid">${L.map(x => { const ok = canUseTrim(x.id); return `<button data-tt="${x.id}" class="${state.trimType === x.id ? 'on' : ''} ${ok ? '' : 'locked'}"><img src="${trimThumb(x.id)}" alt="">${esc(x.zh)}${ok ? '' : `<span class="lockb">${money(TRIM_PRICE[x.id])}</span>`}</button>`; }).join('')}</div>`; }).join('')}
     <label class="chk"><input type="checkbox" id="tSym" ${state.trimSym !== false ? 'checked' : ''}> 左右对称放置</label>
     <div class="list">${list || '<p class="note">还没有配件</p>'}</div>
     ${t ? `<h3>选中的配件</h3>${numRow('大小', 'scale', t.scale || 1, 0.4, 3, 0.05, v => (+v).toFixed(2) + '×', 'data-ts')}
       <div class="row"><span>颜色</span><input type="color" id="tCol" value="${t.color || TRIMS.find(q => q.id === t.type)?.color || '#cccccc'}"><output></output></div>` : ''}
     <h3>沿边装饰</h3><p class="note">自动沿衣片的下摆、袖口、领口或腰线生成。</p>
-    ${EDGE_TRIMS.map(d => { const ok = canUseTrim(d.id); return `<div class="li"><img src="${edgeThumb(d.id)}" alt="" style="width:34px;height:34px;border-radius:8px;object-fit:cover"><label class="grow"><input type="checkbox" data-et="${d.id}" ${state.edgeTrims[d.id] ? 'checked' : ''} ${ok ? '' : 'disabled'}> ${esc(d.zh)} <small style="color:var(--mute)">· ${{ hem: '下摆', cuff: '袖口', neckline: '领口', waist: '腰线' }[d.tag] || ''}</small></label>${ok ? `<input type="color" data-etc="${d.id}" value="${state.edgeTrims[d.id + 'Color'] || d.color}" style="width:44px;padding:0;min-height:28px">` : `<button data-etbuy="${d.id}">${COIN}${TRIM_PRICE[d.id]}</button>`}</div>`; }).join('')}`;
+    ${EDGE_TRIMS.map(d => { const ok = canUseTrim(d.id); return `<div class="li"><img src="${edgeThumb(d.id)}" alt="" style="width:34px;height:34px;border-radius:8px;object-fit:cover"><label class="grow"><input type="checkbox" data-et="${d.id}" ${state.edgeTrims[d.id] ? 'checked' : ''} ${ok ? '' : 'disabled'}> ${esc(d.zh)} <small style="color:var(--mute)">· ${{ hem: '下摆', cuff: '袖口', neckline: '领口', waist: '腰线' }[d.tag] || ''}</small></label>${ok ? `<input type="color" data-etc="${d.id}" value="${state.edgeTrims[d.id + 'Color'] || d.color}" style="width:44px;padding:0;min-height:28px">` : `<button data-etbuy="${d.id}">${money(TRIM_PRICE[d.id])}</button>`}</div>`; }).join('')}`;
 }
 bind.trim = () => {
   el.querySelectorAll('[data-tt]').forEach(b => b.onclick = () => { if (!canUseTrim(b.dataset.tt)) { openShop('trim', b.dataset.tt); return; } state.trimType = b.dataset.tt; api.setTool('trim'); render(); });
@@ -293,14 +293,14 @@ function game() {
   const mode = { free: '自由创作', studio: '工作室接单', career: '设计师生涯', week: '时装周' }[session.mode] || '自由创作';
   const wardrobe = state.wardrobe.slice().reverse().map(w => `<figure class="wfig" data-wid="${w.id}"><img src="${w.img}" alt="${esc(w.name)}"><figcaption>${esc(w.name)} <span class="stars" style="font-size:11px">${'★'.repeat(w.stars || 0)}</span>${w.launched ? ' <small class="wl">已发布</small>' : ''}</figcaption><button class="wdel" data-wdel="${w.id}" title="从衣橱删除" aria-label="删除 ${esc(w.name)}">✕</button></figure>`).join('');
   return `<h3>我的工作室</h3>
-    <div class="kv"><span>称号</span><b>${esc(L.zh)} · Lv.${L.n}</b><span>金币</span><b>${profile.coins}</b><span>经验</span><b>${profile.xp}${L.next ? ' / ' + L.next.xp : ''}</b><span>已交付</span><b>${profile.delivered} 单</b><span>时装周</span><b>${profile.week.played} 场 · 冠军 ${profile.week.wins} 次</b><span>当前玩法</span><b>${mode}</b></div>
+    <div class="kv"><span>称号</span><b>${esc(L.zh)} · Lv.${L.n}</b><span>纽扣</span><b>${profile.coins}</b><span>经验</span><b>${profile.xp}${L.next ? ' / ' + L.next.xp : ''}</b><span>已交付</span><b>${profile.delivered} 单</b><span>时装周</span><b>${profile.week.played} 场 · 冠军 ${profile.week.wins} 次</b><span>当前玩法</span><b>${mode}</b></div>
     <div class="list" style="margin-top:10px">
       <button class="li" data-go="map"><span class="grow"><b>回到小镇地图</b><br><small style="color:var(--mute)">工作室、商城、秀场、染坊、展览馆、咖啡馆</small></span></button>
       <button class="li" data-go="vault"><span class="grow"><b>纸样仓库</b><br><small style="color:var(--mute)">保存 / 打开做过的纸样，同类订单可直接选用交付</small></span></button>
       <button class="li" data-go="board"><span class="grow"><b>接订单</b><br><small style="color:var(--mute)">顾客带着需求和号型上门</small></span></button>
       <button class="li" data-go="career"><span class="grow"><b>设计师生涯</b><br><small style="color:var(--mute)">9 个教学关卡</small></span></button>
       <button class="li" data-go="week"><span class="grow"><b>时装周挑战</b><br><small style="color:var(--mute)">限时主题 · 评委打分 · 走秀</small></span></button>
-      <button class="li" data-go="shop"><span class="grow"><b>面料市场</b><br><small style="color:var(--mute)">用金币买面料和配件</small></span></button>
+      <button class="li" data-go="shop"><span class="grow"><b>面料市场</b><br><small style="color:var(--mute)">用纽扣买面料和配件</small></span></button>
       <button class="li" data-go="photo"><span class="grow"><b>摄影棚</b><br><small style="color:var(--mute)">给当前作品拍杂志封面、海报和卡牌</small></span></button>
       <button class="li" data-go="brand"><span class="grow"><b>我的品牌</b><br><small style="color:var(--mute)">${profile.brand ? esc(profile.brand.name) + ' · 粉丝 ' + profile.brand.fans : '创立品牌，发布 3–5 件的系列'}</small></span></button>
       <button class="li" data-go="travel"><span class="grow"><b>旅行采购</b><br><small style="color:var(--mute)">苏州、巴黎、京都、意大利的特产面料</small></span></button>

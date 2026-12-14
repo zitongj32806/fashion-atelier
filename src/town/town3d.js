@@ -2,7 +2,7 @@ import { maxPixelRatio } from '../ui/device.js';
 // 3D 小镇：12 个可进入的地点、昼夜光照、季节装饰、行人与小火车。点击建筑或名牌进入。
 import * as THREE from 'three';
 import { OrbitControls } from '../../vendor/OrbitControls.js';
-import { snowGround, plaster, shingles, stripes, cobble, grass, planks, water, signTex, clockTex, posterTex, boardNotes, skyTex, glowTex, ringTex, shade } from './textures.js';
+import { paperFiber, snowGround, plaster, shingles, stripes, cobble, grass, planks, water, signTex, clockTex, posterTex, boardNotes, skyTex, glowTex, ringTex, shade } from './textures.js';
 
 export const LOCATIONS = {
   studio: ['我的工作室', 'Atelier', '打版、换面料、加配件、看 3D 垂坠'],
@@ -34,10 +34,23 @@ function rboxGeo(w, h, d, b = 0.18) {
   return g;
 }
 const mcache = new Map();
+// 纸雕小镇：所有颜色归到几种卡纸色上（粉笔白、马尼拉、牛皮、墨蓝、裁缝红、香槟、灰绿、雾蓝、浅杏）
+const PAPERS = ['#f3eee2', '#ead9b5', '#cfae7d', '#3b4a68', '#b8453d', '#e2cc9f', '#9fb59a', '#9fb3c8', '#e8c9b8', '#6d5a46'];
+const hex2rgb = h => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+function toPaper(color) {
+  if (typeof color !== 'string' || color[0] !== '#' || color.length !== 7) return color;
+  const c = hex2rgb(color); let best = PAPERS[0], bd = 1e9;
+  for (const p of PAPERS) { const q = hex2rgb(p); const d = (c[0] - q[0]) ** 2 * 0.3 + (c[1] - q[1]) ** 2 * 0.59 + (c[2] - q[2]) ** 2 * 0.11; if (d < bd) { bd = d; best = p; } }
+  return best;
+}
 function M(color, o = {}) {
   const key = color + JSON.stringify(o, (k, v) => (v && v.isTexture ? v.uuid : v));
   if (mcache.has(key)) return mcache.get(key);
+  const metal = (o.metalness || 0) > 0.5;
   const m = new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0, ...o });
+  // 卡纸：哑光、无金属感；金属件变成香槟色烫金纸
+  m.color.set(metal ? '#e2cc9f' : toPaper(color)); m.roughness = metal ? 0.45 : 1; m.metalness = metal ? 0.35 : 0;
+  if (!m.map) m.map = paperFiber();
   mcache.set(key, m);
   return m;
 }
@@ -58,7 +71,7 @@ export class Town3D {
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     el.appendChild(r.domElement);
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog('#f4e6da', 160, 330);
+    this.scene.fog = new THREE.Fog('#eadfc8', 170, 340);
     this.camera = new THREE.PerspectiveCamera(34, 1, 1, 900);
     this.controls = new OrbitControls(this.camera, r.domElement);
     Object.assign(this.controls, { enableDamping: true, minDistance: 45, maxDistance: 260, minPolarAngle: 0.45, maxPolarAngle: 1.18, screenSpacePanning: false, rotateSpeed: 0.6 });
@@ -66,10 +79,30 @@ export class Town3D {
     this.glassMat = new THREE.MeshStandardMaterial({ color: '#a9cbe0', roughness: 0.12, metalness: 0.35, emissive: '#ffcf87', emissiveIntensity: 0 });
     this.bulbMat = new THREE.MeshStandardMaterial({ color: '#fff3d0', emissive: '#ffd98a', emissiveIntensity: 0.3 });
     this._lights(); this._ground(); this._river(); this._plaza(); this._buildings(); this._roads(); this._nature(); this._people(); this._clouds();
+    this._paperEdges();
     this._pick();
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(el);
     this.resize(); this.home();
     this.time = 0; this.running = false;
+  }
+
+  // ---------------- 纸雕：每个房子、树、人物的折边都画上墨蓝虚线（像剪下来的纸样） ----------------
+  _paperEdges() {
+    const mat = new THREE.LineDashedMaterial({ color: '#26324a', dashSize: 0.75, gapSize: 0.5, transparent: true, opacity: 0.7, fog: true });
+    const ecache = new Map(), skip = new Set([this.groundMesh]);
+    const targets = [];
+    this.scene.traverse(o => {
+      if (!o.isMesh || skip.has(o) || o.userData.noEdge) return;
+      const m = o.material; if (!m || Array.isArray(m) || m.transparent || !m.isMeshStandardMaterial) return;
+      const g = o.geometry; if (!g || !g.attributes.position || g.attributes.position.count > 6000) return;
+      g.computeBoundingSphere(); if (g.boundingSphere.radius * Math.max(o.scale.x, o.scale.y, o.scale.z) > 60) return;
+      targets.push(o);
+    });
+    for (const o of targets) {
+      let eg = ecache.get(o.geometry.uuid);
+      if (!eg) { eg = new THREE.EdgesGeometry(o.geometry, 32); ecache.set(o.geometry.uuid, eg); }
+      const l = new THREE.LineSegments(eg, mat); l.computeLineDistances(); l.raycast = () => {}; o.add(l);
+    }
   }
 
   // ---------------- 光照与天空 ----------------
@@ -94,7 +127,7 @@ export class Town3D {
   setTimeOfDay(mode) {
     this.tod = mode;
     const P = {
-      day: { sky: ['#a9d3ee', '#e3eef2', '#fbeee2'], sun: ['#fff0dc', 2.6, [-70, 110, 60]], hemi: ['#fff3e6', '#a7b88a', 0.9], fill: 0.5, exp: 1.0, win: 0, bulb: 0.3, lamp: 0, fog: '#f4e6da' },
+      day: { sky: ['#b9cbd8', '#e6e2d4', '#efe3c9'], sun: ['#fff4e2', 2.4, [-70, 110, 60]], hemi: ['#fff6ea', '#b8a27a', 1.0], fill: 0.45, exp: 1.0, win: 0, bulb: 0.3, lamp: 0, fog: '#eadfc8' },
       dusk: { sky: ['#6f6aa8', '#f0a8a0', '#ffd8a8'], sun: ['#ffb27a', 2.0, [-110, 34, 40]], hemi: ['#ffd2b8', '#8a7a8a', 0.7], fill: 0.6, exp: 1.0, win: 0.8, bulb: 1.4, lamp: 40, fog: '#f3c7ae' },
       night: { sky: ['#0d1230', '#2b2a55', '#4d3c66'], sun: ['#9db4ff', 0.7, [60, 120, -40]], hemi: ['#5a6aa8', '#2a2238', 0.55], fill: 0.35, exp: 1.15, win: 1.6, bulb: 2.4, lamp: 90, fog: '#2e2a4a' },
     }[mode];
@@ -114,7 +147,7 @@ export class Town3D {
   _ground() {
     const g = new THREE.Mesh(new THREE.CircleGeometry(340, 64), new THREE.MeshStandardMaterial({ map: grass(), roughness: 1, color: '#ffffff' }));
     g.rotation.x = -Math.PI / 2; g.receiveShadow = true; this.scene.add(g); this.groundMesh = g;
-    const hm = new THREE.MeshStandardMaterial({ color: '#a9c98e', roughness: 1, flatShading: true });
+    const hm = new THREE.MeshStandardMaterial({ color: '#cfae7d', roughness: 1, flatShading: true, map: paperFiber() });
     this.hillMat = hm;
     for (let i = 0; i < 14; i++) { const a = -Math.PI * 0.95 + i * 0.15, r = 175 + (i % 3) * 18; const h = mesh(new THREE.IcosahedronGeometry(30 + (i % 4) * 8, 1), hm, Math.cos(a) * r, -8, Math.sin(a) * r, false); h.scale.y = 0.45 + (i % 3) * 0.12; this.scene.add(h); }
   }
@@ -140,7 +173,7 @@ export class Town3D {
     const path = [[54, -200], [50, -80], [58, -40], [51, 0], [56, 40], [49, 90], [55, 200]];
     this._ribbon(path, 17, new THREE.MeshStandardMaterial({ color: '#d9c6a4', roughness: 1 }), 0.02, 120);
     const wt = water(); wt.repeat.set(2, 30);
-    this.waterMat = new THREE.MeshStandardMaterial({ color: '#7fb8d4', roughness: 0.08, metalness: 0.2, normalMap: wt, normalScale: new THREE.Vector2(0.5, 0.5), transparent: true, opacity: 0.92 });
+    this.waterMat = new THREE.MeshStandardMaterial({ color: '#8fb0cc', roughness: 0.6, metalness: 0, normalMap: wt, normalScale: new THREE.Vector2(0.25, 0.25), transparent: true, opacity: 0.96 });
     this.river = this._ribbon(path, 12, this.waterMat, 0.06, 120);
     // 拱桥
     const br = new THREE.Group(); br.position.set(51, 0, -6);

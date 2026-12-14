@@ -1,4 +1,4 @@
-// 自有品牌：系列（3–5 件作品）→ 橱窗 → 定价 → 一周销售模拟 → 营业额、分成金币、粉丝、评价
+// 自有品牌：系列（3–5 件作品）→ 橱窗 → 定价 → 一周销售模拟 → 营业额、分成纽扣、粉丝、评价
 import { profile, saveProfile } from './progress.js';
 import { ctxFromSummary } from './context.js';
 import { weekTrend, trendMatch, currentEvent, eventMatch } from './trends.js';

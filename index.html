@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f6e3e8">
+<meta name="theme-color" content="#f2e8d2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -20,6 +20,7 @@
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
 <link rel="stylesheet" href="./fonts/fonts.css">
 <link rel="stylesheet" href="./css/style.css">
+<link rel="stylesheet" href="./css/atelier-theme.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
 <body>
@@ -27,7 +28,7 @@
   <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M8 30 L20 6 L32 30" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="20" cy="6" r="2.6" fill="currentColor"/><path d="M11 24 Q20 30 29 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2 2"/></svg><div><b>裁梦工坊</b><small>Couture Atelier</small></div></div>
   <button id="bSide" class="sidebtn" aria-label="打开左侧面板" title="面板">☰</button>
   <div class="hud">
-    <span class="pill" id="hudCoins" title="金币"></span>
+    <span class="pill" id="hudCoins" title="纽扣：珍珠扣 = 100，牛角扣 = 10，贝壳扣 = 1"></span>
     <span class="lvlpill" id="hudLevel"></span>
     <button id="bPlay" class="pri2" title="回到小镇地图">小镇</button>
     <button id="bShop">市场</button>
@@ -45,6 +46,7 @@
     <div class="more">
       <button id="bMore" aria-label="更多">⋯</button>
       <div class="menu" id="moreMenu" hidden>
+        <button id="mSound">音效：开</button>
         <button id="mVault" class="mOnly">纸样仓库</button>
         <button id="mImport" class="mOnly">导入纸样</button>
         <button id="mExport" class="mOnly">生成打版图</button>

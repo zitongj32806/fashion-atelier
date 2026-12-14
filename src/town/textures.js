@@ -44,20 +44,27 @@ export const stripes = (a, b, n = 8) => canvasTex(`st${a}${b}${n}`, 128, 16, (g,
 });
 
 export const cobble = (color = '#e5d3b8', key = 'cb') => canvasTex(key + color, 256, 256, (g, w, h) => {
-  seed = 5; g.fillStyle = shade(color, -0.3); g.fillRect(0, 0, w, h);
-  const s = 32;
-  for (let y = 0; y < h; y += s / 2) for (let x = -s; x < w + s; x += s) {
-    const ox = (y / (s / 2)) % 2 ? s / 2 : 0;
-    g.fillStyle = shade(color, (rnd() - 0.5) * 0.18);
-    g.beginPath(); g.roundRect(x + ox + 1.5, y + 1.5, s - 3, s / 2 - 3, 5); g.fill();
-    g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(x + ox + 4, y + 3, s - 10, 2);
-  }
+  // 纸雕小镇：路面是一条牛皮打版纸，两边缝份虚线，中间布纹线
+  seed = 5; g.fillStyle = '#d8c094'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 1400; i++) { g.fillStyle = rnd() < 0.5 ? 'rgba(255,250,235,.10)' : 'rgba(90,60,25,.08)'; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1); }
+  g.strokeStyle = 'rgba(38,50,74,.55)'; g.lineWidth = 3; g.setLineDash([14, 10]);
+  g.beginPath(); g.moveTo(22, 0); g.lineTo(22, h); g.moveTo(w - 22, 0); g.lineTo(w - 22, h); g.stroke();
+  g.setLineDash([]); g.strokeStyle = 'rgba(178,50,46,.45)'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(w / 2, 30); g.lineTo(w / 2, h - 30); g.stroke();
+  g.beginPath(); g.moveTo(w / 2 - 9, 46); g.lineTo(w / 2, 30); g.lineTo(w / 2 + 9, 46); g.stroke();
 });
 
 export const grass = (color = '#b9d197') => canvasTex('gr' + color, 256, 256, (g, w, h) => {
-  seed = 3; g.fillStyle = color; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 2600; i++) { g.fillStyle = rnd() < 0.5 ? shade(color, 0.12) : shade(color, -0.1); g.fillRect(rnd() * w, rnd() * h, 2, 3 + rnd() * 3); }
-  for (let i = 0; i < 26; i++) { g.fillStyle = ['#fff6f0', '#f4c3d2', '#f6e27a', '#d9c8f2'][i % 4]; g.beginPath(); g.arc(rnd() * w, rnd() * h, 2.2, 0, 7); g.fill(); }
+  // 纸雕小镇：地面是一张绿色切割垫，带网格、45° 角度线和刻度
+  g.fillStyle = '#3f6b58'; g.fillRect(0, 0, w, h);
+  seed = 3; for (let i = 0; i < 900; i++) { g.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,.03)' : 'rgba(0,0,0,.04)'; g.fillRect(rnd() * w, rnd() * h, 2, 2); }
+  for (let k = 0; k <= 16; k++) {
+    const p = k * 16, major = k % 4 === 0;
+    g.strokeStyle = major ? 'rgba(232,240,226,.55)' : 'rgba(232,240,226,.22)'; g.lineWidth = major ? 1.6 : 1;
+    g.beginPath(); g.moveTo(p, 0); g.lineTo(p, h); g.moveTo(0, p); g.lineTo(w, p); g.stroke();
+    if (major) { g.fillStyle = 'rgba(232,240,226,.5)'; g.font = '9px sans-serif'; g.fillText(String(k / 4 + 1), p + 2, 9); }
+  }
+  g.strokeStyle = 'rgba(232,240,226,.18)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, h); g.lineTo(w, 0); g.stroke();
 }, { repeat: [40, 40] });
 
 export const planks = (color = '#c99b74') => canvasTex('pk' + color, 128, 128, (g, w, h) => {
@@ -135,10 +142,12 @@ export function boardNotes() {
   }, { repeat: [1, 1] });
 }
 export function skyTex(top, mid, bot) {
-  const c = document.createElement('canvas'); c.width = 4; c.height = 256;
+  // 纸雕背景：渐变的卡纸，带一点纸纤维
+  const c = document.createElement('canvas'); c.width = 128; c.height = 256;
   const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 256);
   gr.addColorStop(0, top); gr.addColorStop(0.55, mid); gr.addColorStop(1, bot);
-  g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 256);
+  seed = 21; for (let i = 0; i < 1600; i++) { g.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,.05)' : 'rgba(60,40,20,.04)'; g.fillRect(rnd() * 128, rnd() * 256, 1 + rnd() * 2, 1); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 export function glowTex(color = '255,230,180') {
@@ -156,7 +165,14 @@ export function ringTex() {
   }, { repeat: [1, 1] });
 }
 export const snowGround = () => canvasTex('snowg', 256, 256, (g, w, h) => {
-  seed = 17; g.fillStyle = '#f3f6fb'; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 1400; i++) { g.fillStyle = rnd() < 0.6 ? 'rgba(190,205,230,.25)' : 'rgba(255,255,255,.9)'; const s = 1 + rnd() * 3; g.fillRect(rnd() * w, rnd() * h, s, s); }
-  for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(160,185,150,.35)'; g.fillRect(rnd() * w, rnd() * h, 2, 4); }
+  // 冬季：切割垫上撒了一层白色纸屑雪花
+  g.drawImage(grass().image, 0, 0, w, h);
+  g.fillStyle = 'rgba(244,241,232,.5)'; g.fillRect(0, 0, w, h);
+  seed = 7; for (let i = 0; i < 520; i++) { g.fillStyle = rnd() < 0.8 ? 'rgba(255,255,255,.95)' : 'rgba(220,228,236,.9)'; const x = rnd() * w, y = rnd() * h, r = 1 + rnd() * 2.4; g.save(); g.translate(x, y); g.rotate(rnd() * 3); g.fillRect(-r, -r * 0.6, r * 2, r * 1.2); g.restore(); }
 }, { repeat: [40, 40] });
+
+/** 纸纤维（乘在所有纸雕材质上） */
+export const paperFiber = () => canvasTex('paperFiber', 128, 128, (g, w, h) => {
+  seed = 33; g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 2200; i++) { const v = 228 + Math.floor(rnd() * 27); g.fillStyle = `rgb(${v},${v - 2},${v - 6})`; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1); }
+}, { repeat: [1, 1] });
