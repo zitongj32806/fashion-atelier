@@ -1,0 +1,549 @@
+// 统一的纸样几何构造：体系只提供数值，这里负责画线
+// 坐标约定：cm，x 从前/后中线向侧缝量（右半边 x ≥ 0），y 为穿着高度（与人台地标一致）
+import { P, C } from './piece.js';
+import { torsoFrame, sleeveCap, skirtFrame, pantsFrame, measures } from './systems.js';
+
+const deg = Math.PI / 180;
+const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const rot = (p, c, a) => { const s = Math.sin(a), co = Math.cos(a), dx = p.x - c.x, dy = p.y - c.y; return { ...p, x: c.x + dx * co - dy * s, y: c.y + dx * s + dy * co }; };
+const lerpP = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+const unit = v => { const l = Math.hypot(v.x, v.y) || 1; return { x: v.x / l, y: v.y / l }; };
+const ang = v => Math.atan2(v.y, v.x);
+const idx = (pts, name) => pts.findIndex(p => p.name === name);
+export const pathLen = pts => { let s = 0; for (let i = 0; i < pts.length - 1; i++) s += d2(pts[i], pts[i + 1]); return s; };
+const clone = pts => pts.map(p => ({ ...p }));
+
+/** 两个命名点之间的轮廓长度（闭合的省道不计） */
+export function namedLen(pts, a, b) {
+  let i = idx(pts, a), j = idx(pts, b); if (i < 0 || j < 0) return 0;
+  if (i > j) [i, j] = [j, i];
+  let s = 0;
+  for (let k = i; k < j; k++) {
+    const p = pts[k], q = pts[k + 1];
+    if (/D1$|^SD1$/.test(p.name || '') && /Da$/.test(q.name || '')) { // 跳过省道：D1 → Da → D2 视为闭合
+      const k2 = k + 2; if (k2 <= j) { k = k2 - 1; continue; }
+    }
+    s += d2(p, q);
+  }
+  return s;
+}
+
+/** 在折线上距起点 dist 处取点，返回 { p, seg } */
+function along(pts, i0, i1, dist) {
+  let acc = 0;
+  const step = i1 >= i0 ? 1 : -1;
+  for (let k = i0; k !== i1; k += step) {
+    const a = pts[k], b = pts[k + step], L = d2(a, b);
+    if (acc + L >= dist) return { p: lerpP(a, b, (dist - acc) / L), seg: step > 0 ? k : k - 1 };
+    acc += L;
+  }
+  return { p: { ...pts[i1] }, seg: step > 0 ? i1 - 1 : i1 };
+}
+
+// ======================================================================
+// 胸省转移（旋转法：以 BP 为圆心，把旧省与新位置之间那一段轮廓转过去）
+// ======================================================================
+export const DART_LOCS = [['natural', '体系默认'], ['shoulder', '肩省'], ['armhole', '袖窿省'], ['side', '腋下省'], ['neck', '领口省'], ['waist', '并入腰省']];
+
+function targetPoint(pts, loc, BP, yBL) {
+  const iSNP = idx(pts, 'SNP'), iSP = idx(pts, 'SP'), iUA = idx(pts, 'UA'), iCFN = 0;
+  if (loc === 'shoulder' && iSNP >= 0 && iSP > iSNP) { const L = namedLen(pts, 'SNP', 'SP'); return along(pts, iSNP, iSP, L * 0.5); }
+  if (loc === 'neck' && iSNP > 0) { const L = pathLen(pts.slice(iCFN, iSNP + 1)); return along(pts, iCFN, iSNP, L * 0.55); }
+  if (loc === 'side' && iUA >= 0) { const iEnd = Math.max(idx(pts, 'SW'), idx(pts, 'SH')); return along(pts, iUA, iEnd > iUA ? iEnd : pts.length - 1, 5.5); }
+  if (loc === 'armhole' && iSP >= 0 && iUA > iSP) {
+    const yT = yBL + (pts[iSP].y - yBL) * 0.32;
+    for (let k = iUA; k > iSP; k--) if (pts[k - 1].y >= yT && pts[k].y <= yT) { const t = (pts[k - 1].y - yT) / ((pts[k - 1].y - pts[k].y) || 1); return { p: lerpP(pts[k - 1], pts[k], t), seg: k - 1 }; }
+  }
+  return null;
+}
+
+export function transferDart(ptsIn, BP, loc, toBP = 2.5) {
+  let pts = clone(ptsIn);
+  const ia = idx(pts, 'BDa'); if (ia < 0) return pts;
+  if (loc === 'waist') {
+    const iw = idx(pts, 'WDo');
+    const l1 = ia - 1, l2 = ia + 1;
+    if (iw > l2) {
+      const a = ang({ x: pts[l1].x - BP.x, y: pts[l1].y - BP.y }) - ang({ x: pts[l2].x - BP.x, y: pts[l2].y - BP.y });
+      for (let k = l2 + 1; k <= iw; k++) pts[k] = rot(pts[k], BP, a);
+      const wi = pts[idx(pts, 'WDi')], wo = pts[iw], m = lerpP(wo, wi, 0.5);
+      const u = unit({ x: m.x - BP.x, y: m.y - BP.y });
+      pts[idx(pts, 'WDa')] = { ...pts[idx(pts, 'WDa')], x: BP.x + u.x * toBP, y: BP.y + u.y * toBP };
+      delete pts[l1].name;
+      pts.splice(ia, 2); // 去掉旧省尖与重合的下省边
+      return pts;
+    }
+    loc = 'side';
+  }
+  // 当前省在哪个位置（避免原地转移）
+  const T = targetPoint(pts, loc, BP, BP.y);
+  if (!T) return pts;
+  if (T.seg === ia - 1 || T.seg === ia) return pts;
+  const Tp = { x: T.p.x, y: T.p.y };
+  pts.splice(T.seg + 1, 0, Tp);
+  const t = T.seg + 1;
+  const ia2 = idx(pts, 'BDa'), l1 = ia2 - 1, l2 = ia2 + 1;
+  let out;
+  if (t < l1) {
+    const a = ang({ x: pts[l2].x - BP.x, y: pts[l2].y - BP.y }) - ang({ x: pts[l1].x - BP.x, y: pts[l1].y - BP.y });
+    const T0 = { x: Tp.x, y: Tp.y, name: 'BD1' }, T1 = { ...rot(Tp, BP, a), name: 'BD2' };
+    const mid = lerpP(T0, T1, 0.5), u = unit({ x: mid.x - BP.x, y: mid.y - BP.y });
+    const apex = { x: BP.x + u.x * toBP, y: BP.y + u.y * toBP, name: 'BDa' };
+    const rotated = pts.slice(t + 1, l1).map(p => rot(p, BP, a));
+    const keep2 = { ...pts[l2] }; delete keep2.name;
+    out = [...pts.slice(0, t), T0, apex, T1, ...rotated, keep2, ...pts.slice(l2 + 1)];
+  } else if (t > l2) {
+    const a = ang({ x: pts[l1].x - BP.x, y: pts[l1].y - BP.y }) - ang({ x: pts[l2].x - BP.x, y: pts[l2].y - BP.y });
+    const T0 = { x: Tp.x, y: Tp.y, name: 'BD2' }, T1 = { ...rot(Tp, BP, a), name: 'BD1' };
+    const mid = lerpP(T0, T1, 0.5), u = unit({ x: mid.x - BP.x, y: mid.y - BP.y });
+    const apex = { x: BP.x + u.x * toBP, y: BP.y + u.y * toBP, name: 'BDa' };
+    const rotated = pts.slice(l2 + 1, t).map(p => rot(p, BP, a));
+    const keep1 = { ...pts[l1] }; delete keep1.name;
+    out = [...pts.slice(0, l1), keep1, ...rotated, T1, apex, T0, ...pts.slice(t + 1)];
+  } else return ptsIn;
+  return out;
+}
+
+// ======================================================================
+// 衣身（前/后右半边）
+// ======================================================================
+/**
+ * o 常用参数（全部可选）：
+ *  bustEase waistEase hipEase · neckWidth neckDepth backNeckDepth · shoulderAdd fSlopeAdj bSlopeAdj shoulderPad
+ *  armholeDrop bkwAdj chwAdj · bustDart dartLoc dartK dartToBP waistDart waistDartK backShoulderDart
+ *  hemY flare curvedHem ext vneckY sideShape backCB slit dropShoulder
+ */
+export function buildTorso(sys, M0, lm, o, gender = 'female') {
+  const fem = gender !== 'male';
+  const F = torsoFrame(sys, M0, lm, gender), M = F.M;
+  const yW = lm.yWaist, hemY = o.hemY ?? yW, toWaist = hemY >= yW - 0.5;
+  const halfB = (M.B + (o.bustEase ?? 10)) / 2;
+  const { bW, fW } = F.split(halfB);
+  const yCBN = F.yCBN;
+  const yBL = yCBN - F.armD - (o.armholeDrop || 0);
+  const pad = o.shoulderPad || 0, sAdd = (o.shoulderAdd || 0) + (o.dropShoulder ? 4 : 0);
+  const useBustDart = fem && o.bustDart !== false && (F.theta || F.dartW || F.sideDartW);
+  const dartK = useBustDart ? (o.dartK ?? 1) : 0;
+
+  // ---- 前片：领口、肩线 ----
+  const fA = (F.fSlope + (o.fSlopeAdj || 0)) * deg, fu = { x: Math.cos(fA), y: -Math.sin(fA) };
+  const fTop = yCBN + F.bnr + (F.fTopAbove - F.bnr) * (fem ? dartK : 0);
+  const fnw = F.fnw + (o.neckWidth || 0);
+  const fSPx = F.fSPx ?? (F.fnw + F.fShoulder * Math.cos(fA));
+  const fNetLen = (fSPx - F.fnw) / Math.cos(fA);
+  const fSNP = { x: fnw, y: fTop };
+  const fLen = (fSPx + sAdd - fnw) / Math.cos(fA);
+  const fSP = { x: fSNP.x + fu.x * fLen, y: fSNP.y + fu.y * fLen + pad };
+  let cfnY = fTop - (F.fnd + (o.neckDepth || 0));
+  // ---- 后片：领口、肩线 ----
+  const bA = (F.bSlope + (o.bSlopeAdj || 0)) * deg, bu = { x: Math.cos(bA), y: -Math.sin(bA) };
+  const bnw = F.bnw + (o.neckWidth || 0) + (o.neckWidth ? 0.3 : 0);
+  const bSNP = { x: bnw, y: yCBN + F.bnr };
+  const withSD = !!F.bsDart && o.backShoulderDart !== false && toWaist;
+  const sdW = withSD ? F.bsDart.w : 0;
+  let bSPx;
+  if (F.bSPx) bSPx = F.bSPx + sAdd;
+  else if (F.bShoulder) bSPx = F.bnw + F.bShoulder * Math.cos(bA) + sAdd;
+  else bSPx = F.bnw + (fNetLen + (F.bsDart ? F.bsDart.w : 0.6)) * Math.cos(bA) + sAdd;
+  if (F.bsDart && !withSD) bSPx -= (F.bsDart.w - 0.6) * Math.cos(bA); // 肩省转为吃势
+  const bLen = (bSPx - bnw) / Math.cos(bA);
+  const bSP = { x: bSNP.x + bu.x * bLen, y: bSNP.y + bu.y * bLen + pad };
+  const cbnY = yCBN - (o.backNeckDepth || 0);
+
+  // ---- BP ----
+  let bpy = F.bp.fromSNP ? fSNP.y - F.bp.fromSNP : F.bp.fromY ?? (yBL + (F.bp.dy || 0));
+  bpy = Math.min(yBL + 2, Math.max(yBL - 5, bpy));
+  const BP = { x: F.bp.x, y: bpy };
+  let theta = F.theta;
+  if (!theta && F.dartW) { const m = lerpP(fSNP, fSP, 0.5); theta = 2 * Math.asin(Math.min(0.9, F.dartW / 2 / d2(m, BP))) / deg; }
+  theta = (theta || 0) * dartK;
+
+  // ---- 腰部收量 ----
+  const waistHalf = (M.W + (o.waistEase ?? 4)) / 2;
+  const T = Math.max(0, halfB - waistHalf);
+  const wdK = o.waistDart === false || !toWaist ? 0 : (o.waistDartK ?? 1);
+  const darts = { f: [], b: [] };
+  let sideF = 0, sideB = 0, cbIn = 0;
+  if (toWaist) {
+    let dartTot = 0;
+    const finalLoc = o.dartLoc && o.dartLoc !== 'natural' ? o.dartLoc : (F.natural || 'armhole');
+    for (const w of F.waist) {
+      if (w.side === 'f' && w.name === 'W2' && (finalLoc === 'side' || finalLoc === 'waist') && useBustDart) { dartTot += T * w.share; continue; }
+      let share = w.share;
+      if (w.side === 'b' && !o.backCB && F.cbShare && w === F.waist.find(q => q.side === 'b')) share += F.cbShare;
+      const width = T * share * wdK; dartTot += T * share - width;
+      if (width > 0.3) darts[w.side].push({ x: w.at(fW, bW, BP), w: width, apexY: w.apex(yBL, BP), name: w.name });
+    }
+    const side = T * F.sideShare + dartTot * 0.9;
+    sideF = Math.min(4.5, side / 2) * (o.sideShape ?? 1); sideB = Math.min(4.5, side / 2) * (o.sideShape ?? 1);
+    if (o.backCB) cbIn = Math.min(2.5, T * F.cbShare + 0.6);
+  } else {
+    const shape = o.sideShape ?? 1;
+    sideF = Math.min(3.5, Math.max(0, fW - (M.W + (o.waistEase ?? 8)) / 4 - 0.5)) * shape;
+    sideB = Math.min(3.5, Math.max(0, bW - (M.W + (o.waistEase ?? 8)) / 4 + 0.5)) * shape;
+    if (o.backCB) cbIn = 1.6;
+  }
+
+  // ---- 前片轮廓（先按“袖窿省”画，再转移） ----
+  const yAHf = yBL + (fSP.y - yBL) * 0.36;
+  const chw = F.chw + (o.chwAdj || 0), bkw = F.bkw + (o.bkwAdj || 0);
+  const Mf = { x: Math.min(chw, fW - 0.8), y: yAHf };
+  const fUA = { x: fW, y: yBL };
+  const seg1 = [fSP, ...C(fSP, { x: fSP.x - 0.25, y: fSP.y - (fSP.y - Mf.y) * 0.45 }, { x: Mf.x, y: Mf.y + (fSP.y - Mf.y) * 0.35 }, Mf, 6), Mf];
+  const seg2 = [Mf, ...C(Mf, { x: Mf.x, y: Mf.y - (Mf.y - yBL) * 0.6 }, { x: Mf.x + (fW - Mf.x) * 0.35, y: yBL }, fUA, 8), fUA];
+  const front = [];
+  if (o.vneckY != null) {
+    cfnY = Math.min(cfnY, o.vneckY);
+    front.push(P('CFN', 0, cfnY), ...C({ x: 0, y: cfnY }, { x: fnw * 0.3, y: cfnY + (fTop - cfnY) * 0.35 }, { x: fnw * 0.85, y: fTop - 3 }, fSNP, 6));
+  } else front.push(P('CFN', 0, cfnY), ...C({ x: 0, y: cfnY }, { x: fnw * 0.62, y: cfnY }, { x: fnw, y: cfnY + (fTop - cfnY) * 0.42 }, fSNP, 6));
+  front.push(P('SNP', fSNP.x, fSNP.y), P('SP', fSP.x, fSP.y));
+  if (theta > 0.5) {
+    const gY = yBL + (fSP.y - yBL) * 0.3;
+    let gi = 1; for (let k = 1; k < seg2.length - 1; k++) if (Math.abs(seg2[k].y - gY) < Math.abs(seg2[gi].y - gY)) gi = k;
+    const G = seg2[gi], Gn = seg2[gi + 1];
+    const U = rot(G, BP, theta * deg);
+    const tan = unit({ x: Gn.x - G.x, y: Gn.y - G.y }), tr = rot({ x: tan.x, y: tan.y }, { x: 0, y: 0 }, theta * deg);
+    const Ld = d2(fSP, U);
+    front.push(...C(fSP, { x: fSP.x - 0.3, y: fSP.y - Ld * 0.4 }, { x: U.x - tr.x * Ld * 0.35, y: U.y - tr.y * Ld * 0.35 }, U, 6));
+    const mid = lerpP(U, G, 0.5), uu = unit({ x: mid.x - BP.x, y: mid.y - BP.y }), toBP = o.dartToBP ?? 2.5;
+    front.push(P('BD1', U.x, U.y), P('BDa', BP.x + uu.x * toBP, BP.y + uu.y * toBP), P('BD2', G.x, G.y));
+    front.push(...seg2.slice(gi + 1, -1));
+  } else front.push(...seg1.slice(1, -1), Mf, ...seg2.slice(1, -1));
+  front.push(P('UA', fUA.x, fUA.y));
+  pushLower(front, 'f', fW, sideF, darts.f, 0);
+  let fr = front;
+  if (theta > 0.5) {
+    const nat = F.natural || 'armhole';
+    if (nat !== 'armhole') fr = transferDart(fr, BP, nat, o.dartToBP ?? 2.5);
+    const want = o.dartLoc && o.dartLoc !== 'natural' ? o.dartLoc : null;
+    if (want && want !== nat) fr = transferDart(fr, BP, want, o.dartToBP ?? 2.5);
+  }
+  if (o.ext > 0) fr.push(P('FEB', -o.ext, fr[fr.length - 1].y), P('FET', -o.ext, fr[0].y));
+
+  // ---- 后片轮廓 ----
+  const back = [P('CBN', 0, cbnY), ...C({ x: 0, y: cbnY }, { x: bnw * 0.5, y: cbnY }, { x: bnw, y: cbnY + (bSNP.y - cbnY) * 0.4 }, bSNP, 5), P('SNP', bSNP.x, bSNP.y)];
+  if (withSD) {
+    const t = Math.min(bLen * 0.42, 5.5);
+    const a = { x: bSNP.x + bu.x * t, y: bSNP.y + bu.y * t }, b = { x: bSNP.x + bu.x * (t + sdW), y: bSNP.y + bu.y * (t + sdW) };
+    const m = lerpP(a, b, 0.5), n = { x: bu.y, y: -bu.x };
+    back.push(P('SD1', a.x, a.y), P('SDa', m.x + n.x * F.bsDart.len, m.y + n.y * F.bsDart.len), P('SD2', b.x, b.y));
+  }
+  back.push(P('SP', bSP.x, bSP.y));
+  const yAHb = yBL + (bSP.y - yBL) * 0.42;
+  const Mb = { x: Math.min(bkw, bW - 0.6), y: yAHb }, bUA = { x: bW, y: yBL };
+  back.push(...C(bSP, { x: bSP.x - 0.2, y: bSP.y - (bSP.y - Mb.y) * 0.45 }, { x: Mb.x, y: Mb.y + (bSP.y - Mb.y) * 0.4 }, Mb, 6), Mb);
+  back.push(...C(Mb, { x: Mb.x, y: Mb.y - (Mb.y - yBL) * 0.55 }, { x: Mb.x + (bW - Mb.x) * 0.4, y: yBL }, bUA, 7));
+  back.push(P('UA', bUA.x, bUA.y));
+  pushLower(back, 'b', bW, sideB, darts.b, cbIn);
+
+  function pushLower(arr, side, wBL, sup, dlist, cb) {
+    const swx = wBL - sup;
+    const fh = (M.Hp + (o.hipEase ?? 4)) / 4 + (side === 'f' ? 0.3 : -0.3);
+    const cl = side === 'f' ? 'CF' : 'CB';
+    if (toWaist) {
+      arr.push(...C({ x: wBL, y: yBL }, { x: wBL, y: (yBL + yW) / 2 }, { x: swx + 0.3, y: yW + 3 }, { x: swx, y: yW }, 3));
+      arr.push(P('SW', swx, yW));
+      for (const d of dlist.slice().sort((a, b) => b.x - a.x)) {
+        const x = Math.min(swx - d.w / 2 - 0.5, d.x);
+        arr.push(P(d.name + 'o', x + d.w / 2, yW), P(d.name + 'a', x, d.apexY), P(d.name + 'i', x - d.w / 2, yW));
+      }
+      arr.push(P(cl + 'B', cb, yW));
+    } else {
+      const hipX = Math.max(swx, fh), yH = lm.yHip;
+      arr.push(...C({ x: wBL, y: yBL }, { x: wBL, y: (yBL + yW) / 2 }, { x: swx, y: yW + 6 }, { x: swx, y: yW }, 3));
+      arr.push(P('SW', swx, yW));
+      const flare = o.flare || 0;
+      if (hemY < yH - 6) {
+        arr.push(...C({ x: swx, y: yW }, { x: swx, y: yW - 6 }, { x: hipX, y: yH + 6 }, { x: hipX, y: yH }, 4));
+        arr.push(P('SHip', hipX, yH));
+        const shx = hipX + flare, shy = hemY + (o.curvedHem ? Math.min(4, (yH - hemY) * 0.5) : 0);
+        if (o.slit > 0) { const ys = hemY + o.slit; if (ys < yH - 2) { const t = (yH - ys) / (yH - shy); arr.push(P('SLT', hipX + flare * t, ys)); } }
+        arr.push(P('SH', shx, shy));
+        if (o.curvedHem) arr.push(...C({ x: shx, y: shy }, { x: shx * 0.7, y: hemY + 3 }, { x: shx * 0.4, y: hemY }, { x: 0, y: hemY }, 4));
+        else if (flare > 4) arr.push(...C({ x: shx, y: shy }, { x: shx * 0.66, y: hemY + Math.min(3, flare * 0.1) }, { x: shx * 0.33, y: hemY }, { x: 0, y: hemY }, 4));
+      } else {
+        const t = Math.min(1, (yW - hemY) / Math.max(1, yW - yH));
+        const shx = swx + (hipX - swx) * t + flare, shy = hemY + (o.curvedHem ? Math.min(3, (yW - hemY) * 0.2) : 0);
+        arr.push(P('SH', shx, shy));
+        if (o.curvedHem && shy > hemY + 0.5) arr.push(...C({ x: shx, y: shy }, { x: shx * 0.7, y: hemY + (shy - hemY) * 0.7 }, { x: shx * 0.4, y: hemY }, { x: 0, y: hemY }, 4));
+      }
+      arr.push(P(cl + 'B', cb * 0.7, hemY));
+      if (cb) arr.push(P('CBW', cb, yW));
+    }
+  }
+
+  const dartNames = { front: ['BDa', 'WDa', 'W2a'].filter(n => fr.some(p => p.name === n)), back: ['SDa', 'WDa', 'W2a'].filter(n => back.some(p => p.name === n)) };
+  const frontArm = namedLen(fr, 'SP', 'UA'), backArm = namedLen(back, 'SP', 'UA');
+  const wq = (M.W + (o.waistEase ?? 8)) / 4;
+  return {
+    supp: { f: Math.max(0, fW - sideF - wq - 0.5), b: Math.max(0, bW - sideB - wq + 0.5) }, fW, bW,
+    front: fr, back, F, BP, yBL, darts: dartNames, frontArm, backArm,
+    frontNeck: namedLen(fr, 'CFN', 'SNP'), backNeck: namedLen(back, 'CBN', 'SNP'),
+    fShoulderH: fr[idx(fr, 'SP')].y - yBL, bShoulderH: bSP.y - yBL, fSNP, bSNP, fu, bu,
+  };
+}
+
+// ======================================================================
+// 公主线：前（后）衣身从袖窿经 BP 到下摆分成中片和侧片
+// ======================================================================
+export function princessSplit(t, lm, o, side = 'f') {
+  const pts = side === 'f' ? t.front : t.back;
+  const yW = lm.yWaist, hemY = o.hemY, yH = lm.yHip;
+  const iSP = idx(pts, 'SP'), iUA = idx(pts, 'UA'), iSH = idx(pts, 'SH');
+  const flare = o.princessFlare ?? 0;
+  let iA, iB, piv;
+  if (side === 'f' && idx(pts, 'BD1') > iSP && idx(pts, 'BD2') < iUA) { iA = idx(pts, 'BD1'); iB = idx(pts, 'BD2'); piv = t.BP; }
+  else {
+    const yT = t.yBL + (pts[iSP].y - t.yBL) * 0.4; let k = iSP + 1; while (k < iUA - 1 && pts[k].y > yT) k++;
+    iA = iB = k; piv = { x: Math.min(pts[k].x - 3, t.bW * 0.48), y: t.yBL - 1 };
+  }
+  const wd = Math.max(1.6, (side === 'f' ? t.supp.f : t.supp.b) + (o.princessIn ?? 0));
+  const xw = piv.x;
+  const A = pts[iA], B = pts[iB];
+  const cCtrl = [A, { x: (A.x + xw) / 2 - 0.3, y: (A.y + piv.y) / 2 }, { x: xw - 0.5, y: piv.y - 1.5 }, { x: xw - wd / 2, y: yW }, { x: xw - 0.15, y: yH }, { x: xw + flare, y: hemY }];
+  const sCtrl = [B, { x: (B.x + xw) / 2 + 0.3, y: (B.y + piv.y) / 2 }, { x: xw + 0.5, y: piv.y - 1.5 }, { x: xw + wd / 2, y: yW }, { x: xw + 0.15, y: yH }, { x: xw - flare, y: hemY }];
+  const cEdge = spline(cCtrl, 4), sEdge = spline(sCtrl, 4);
+  const cl = side === 'f' ? 'CF' : 'CB';
+  const strip = p => { const q = { ...p }; if (q.name && !/^(CFN|CBN|SNP|SP|UA|SW|SHip|SH|SLT)$/.test(q.name)) delete q.name; return q; };
+  const center = [...pts.slice(0, iA).map(strip), P('PU', A.x, A.y), ...cEdge.slice(1, -1), P('PH', xw + flare, hemY), P(cl + 'B', 0, hemY)];
+  const pw = center.findIndex(q => Math.abs(q.y - yW) < 0.01 && Math.abs(q.x - (xw - wd / 2)) < 0.01); if (pw >= 0) center[pw].name = 'PW';
+  const sidePc = [P('PU', B.x, B.y), ...pts.slice(iB + 1, iSH + 1).map(strip), P('PH', xw - flare, hemY), ...sEdge.slice(1, -1).reverse()];
+  const ps = sidePc.findIndex(q => Math.abs(q.y - yW) < 0.01 && Math.abs(q.x - (xw + wd / 2)) < 0.01); if (ps >= 0) sidePc[ps].name = 'PW';
+  return { center: dedupe(center), side: dedupe(sidePc) };
+}
+/** Catmull-Rom：经过所有控制点的平滑曲线（含两端） */
+function spline(cp, n = 4) {
+  const out = [cp[0]];
+  for (let i = 0; i < cp.length - 1; i++) {
+    const p0 = cp[Math.max(0, i - 1)], p1 = cp[i], p2 = cp[i + 1], p3 = cp[Math.min(cp.length - 1, i + 2)];
+    for (let k = 1; k <= n; k++) {
+      const t = k / n, t2 = t * t, t3 = t2 * t;
+      const f = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      out.push(k === n ? { x: p2.x, y: p2.y } : { x: f(p0.x, p1.x, p2.x, p3.x), y: f(p0.y, p1.y, p2.y, p3.y) });
+    }
+  }
+  return out;
+}
+const dedupe = a => { const out = []; for (const p of a) { const q = out[out.length - 1]; if (q && d2(p, q) < 0.15) { if (p.name && !q.name) out[out.length - 1] = p; continue; } out.push(p); } return out; };
+
+// ======================================================================
+// 袖子
+// ======================================================================
+/** o: sleeveType ('long'|'short'|'puff'|'elbow'|'cap'), length, cuff, capAdj, capEase, bicepAdj, puff */
+export function buildSleeve(sys, t, M, o) {
+  const AH = t.frontArm + t.backArm;
+  const sc = sleeveCap(sys, { AH, fShoulderH: t.fShoulderH, bShoulderH: t.bShoulderH, A: M.A });
+  const type = o.sleeveType || 'long';
+  let capH = Math.max(5, sc.capH + (o.capAdj || 0) + (type === 'puff' ? (o.puff ?? 6) * 0.45 : 0) - (type === 'cap' ? 2 : 0));
+  const ease = o.capEase ?? 1.5;
+  const Lf = t.frontArm + sc.fAdd + ease * 0.45, Lb = t.backArm + sc.bAdd + ease * 0.55;
+  const ext = (o.bicepAdj || 0) / 2 + (type === 'puff' ? (o.puff ?? 6) * 0.35 : 0);
+  if (capH > Math.min(Lf, Lb) - 3) capH = Math.min(Lf, Lb) - 3;
+  const hwF0 = Math.sqrt(Math.max(9, Lf * Lf - capH * capH)), hwB0 = Math.sqrt(Math.max(9, Lb * Lb - capH * capH));
+  const L = Math.max(capH + 2, o.length ?? 58);
+  const make = k => {
+    const hwF = hwF0 * k + ext, hwB = hwB0 * k + ext;
+    const cuffH = Math.min((o.cuff ?? 26) / 2, (hwF + hwB) / 2 + (type === 'short' || type === 'cap' ? 4 : 0));
+    const pts = [P('BU', -hwB, -capH)];
+    pts.push(...C({ x: -hwB, y: -capH }, { x: -hwB * 0.7, y: -capH * 0.62 }, { x: -hwB * 0.38, y: 0 }, { x: 0, y: 0 }, 8));
+    pts.push(P('CT', 0, 0));
+    pts.push(...C({ x: 0, y: 0 }, { x: hwF * 0.36, y: 0 }, { x: hwF * 0.78, y: -capH * 0.68 }, { x: hwF, y: -capH }, 8));
+    pts.push(P('FU', hwF, -capH));
+    const off = (hwF - hwB) / 2; // 前后袖底缝等长
+    if (type === 'elbow') pts.push(P('FE', (hwF + cuffH) / 2 + 0.4, -capH - (L - capH) * 0.5));
+    pts.push(P('FW', cuffH + off, -L), P('BW', -cuffH + off, -L));
+    if (type === 'elbow') pts.push(P('BE', -(hwB + cuffH) / 2 - 0.6, -capH - (L - capH) * 0.48));
+    return { pts, hwF, hwB, capLen: pathLen(pts.slice(0, idx(pts, 'FU') + 1)) };
+  };
+  // 校准：袖山弧线 = 袖窿 + 吃势（泡泡袖 / 袖肥加大时不校准，保留设计量）
+  let r = make(1);
+  if (type !== 'puff' && !(o.bicepAdj > 0)) {
+    let lo = 0.5, hi = 1.3;
+    for (let it = 0; it < 22; it++) { const k = (lo + hi) / 2, m = make(k); if (m.capLen - AH > ease) hi = k; else lo = k; r = m; }
+  }
+  const { pts, hwF, hwB } = r;
+  return { pts, capH, width: hwF + hwB, formula: sc.f, ease: pathLen(pts.slice(0, idx(pts, 'FU') + 1)) - AH };
+}
+
+// ======================================================================
+// 领子
+// ======================================================================
+/** 立领（半边，后中 x=0） */
+export function bandCollar(fn, bn, h, rise = 1) {
+  return [P('CBT', 0, h), P('ST', bn, h), ...C({ x: bn, y: h }, { x: bn + fn * 0.5, y: h + rise * 0.2 }, { x: bn + fn - 1, y: h - 0.2 + rise * 0.6 }, { x: bn + fn - 0.4, y: h - 0.4 + rise }, 3), P('FT', bn + fn - 0.4, h - 0.4 + rise), P('FB', bn + fn, 0.2 + rise), ...C({ x: bn + fn, y: 0.2 + rise }, { x: bn + fn * 0.6, y: rise * 0.4 }, { x: bn + fn * 0.25, y: 0 }, { x: bn, y: 0 }, 3), P('S', bn, 0), P('CB', 0, 0)];
+}
+/** 一片式翻领（领座 + 翻领，沿 y = stand 翻折） */
+export function shirtCollar(fn, bn, stand, fall, point = 2) {
+  const L = bn + fn;
+  const h = stand + fall;
+  return [P('CBT', 0, h), ...C({ x: 0, y: h }, { x: L * 0.5, y: h + 0.3 }, { x: L * 0.85, y: h + 0.6 }, { x: L + point, y: h - 0.5 }, 4), P('FT', L + point, h - 0.5), P('FB', L, 0.9), ...C({ x: L, y: 0.9 }, { x: L * 0.7, y: 0.2 }, { x: L * 0.4, y: 0 }, { x: bn, y: 0 }, 3), P('S', bn, 0), P('CB', 0, 0)];
+}
+/** 驳领：在前片上加驳头（翻驳线外侧镜像），返回新的前片与翻驳线 */
+export function addLapel(front, t, o) {
+  const ext = o.ext ?? 2, breakY = o.breakY, lw = o.lapelW ?? 8;
+  const iSNP = idx(front, 'SNP'), SNP = front[iSNP];
+  const R = { x: SNP.x - t.fu.x * 2, y: SNP.y - t.fu.y * 2 }; // 翻驳线上端（领座 2 cm）
+  const BRK = { x: -ext, y: breakY };
+  const dir = unit({ x: R.x - BRK.x, y: R.y - BRK.y }), nrm = { x: dir.y, y: -dir.x }; // 指向身体一侧
+  const reflect = p => { const v = { x: p.x - BRK.x, y: p.y - BRK.y }, s = v.x * nrm.x + v.y * nrm.y; return { x: p.x - 2 * s * nrm.x, y: p.y - 2 * s * nrm.y }; };
+  // 穿着状态的驳头：沿翻驳线向上，宽 lw
+  const yG = Math.min(SNP.y - 4.5, front[0].y + 3);
+  const sG = (yG - BRK.y) / dir.y; const Q = { x: BRK.x + dir.x * sG, y: yG }; // 串口线与翻驳线交点
+  const LPw = { x: Q.x + nrm.x * lw - dir.x * 1.5, y: Q.y + nrm.y * lw - dir.y * 1.5 };
+  const NTw = { x: LPw.x - nrm.x * 1.2 + dir.x * 3.2, y: LPw.y - nrm.y * 1.2 + dir.y * 3.2 };
+  const LP = reflect(LPw), NT = reflect(NTw);
+  const lap = [P('BRK', BRK.x, BRK.y), ...C(BRK, lerpP(BRK, LP, 0.35), { x: LP.x - 1, y: LP.y - 6 }, LP, 5), P('LP', LP.x, LP.y), P('NT', NT.x, NT.y), P('GP', Q.x, Q.y)];
+  // 新前片：SNP → … → 下摆 → FEB → 驳头 → 串口 → 领口回到 SNP
+  const body = front.slice(iSNP).filter(p => p.name !== 'FET' && p.name !== 'FEB');
+  const last = body[body.length - 1];
+  const out = [...body.map(p => ({ ...p })), P('FEB', -ext, last.y), ...lap, ...C(Q, { x: Q.x + (SNP.x - Q.x) * 0.3, y: Q.y + 2.5 }, { x: SNP.x - 0.8, y: SNP.y - 1 }, SNP, 3)];
+  const gi = out.findIndex(q => q.name === 'GP');
+  return { pts: out, fold: { a: BRK, b: R }, gorgeLen: pathLen(out.slice(gi)) + d2(out[out.length - 1], out[0]) };
+}
+/** 驳领领子（半边，后中 x=0，沿领座翻折） */
+export function notchCollar(bn, gorge, stand = 3, fall = 4.5) {
+  const L = bn + gorge;
+  return [P('CBT', 0, stand + fall), ...C({ x: 0, y: stand + fall }, { x: L * 0.5, y: stand + fall + 0.6 }, { x: L * 0.8, y: stand + fall }, { x: L + 3.2, y: stand + fall - 2.5 }, 4), P('FT', L + 3.2, stand + fall - 2.5), P('FB', L, 1.2), ...C({ x: L, y: 1.2 }, { x: L * 0.7, y: 0.3 }, { x: L * 0.4, y: 0 }, { x: bn, y: 0 }, 3), P('S', bn, 0), P('CB', 0, 0)];
+}
+
+// ======================================================================
+// 半身裙
+// ======================================================================
+/** 基础前/后裙片右半边；o: length waistEase hipEase dartK flare skirtType('a'|'pencil') pleats pleatDepth pleatLen */
+export function buildSkirt(sys, M0, lm, o, back = false) {
+  const S = skirtFrame(sys, M0, lm), M = S.M;
+  const yW = lm.yWaist, yH = yW - M.WL;
+  const yTop = back ? yW - S.cbDrop * (o.lowRise ? 0 : 1) : yW;
+  const wq = (M.W + (o.waistEase ?? 2)) / 4, hq = (M.Hp + (o.hipEase ?? 4)) / 4 + (back ? S.bShift : S.fShift) * 0.5;
+  const yHem = yW - (o.length ?? 58);
+  const nD = back ? S.bDarts : S.fDarts;
+  const tot = Math.max(0, hq - wq - 1.6) * (o.skirtDartK ?? 1);
+  const dw = nD ? tot / nD : 0, dl = back ? 12 : 9;
+  const pleats = o.pleats || 0;
+  const pd = pleats ? (o.pleatDepth ?? 6) : 0;
+  const half = [P(back ? 'CBW' : 'CFW', 0, yTop)];
+  const dxs = nD === 1 ? [wq * 0.5] : [wq * 0.36, wq * 0.66];
+  let xshift = 0;
+  const marks = [];
+  if (pleats) { // 压线褶：用一组窄省表示（褶量从腰到褶长渐收，下面放开）
+    for (let k = 0; k < pleats; k++) { const x = (k + 0.5) * (wq / pleats) + k * pd; marks.push({ x: x + pd / 2, w: pd, l: o.pleatLen ?? 10, nm: 'PL' + k }); }
+  } else for (let k = 0; k < nD; k++) if (dw > 0.25) marks.push({ x: dxs[k] + (k ? dw : 0) + dw / 2, w: dw, l: k ? dl - 2 : dl, nm: k ? 'W2' : 'WD' });
+  for (const m of marks) half.push(P(m.nm + 'i', m.x - m.w / 2, yTop - 0.1), P(m.nm + 'a', m.x, yTop - m.l), P(m.nm + 'o', m.x + m.w / 2, yTop - 0.1));
+  const used = marks.reduce((s, m) => s + m.w, 0);
+  const swx = wq + used;
+  const swy = yW + S.sideRise;
+  half.push(P('SW', swx, swy));
+  const hx = Math.max(hq, swx * 0.98) + (pleats ? used : 0);
+  const yHipUse = Math.max(yH, yHem + 3);
+  half.push(...C({ x: swx, y: swy }, { x: swx + (hx - swx) * 0.6, y: yW - 4 }, { x: hx, y: yHipUse + 6 }, { x: hx, y: yHipUse }, 5));
+  half.push(P('SHip', hx, yHipUse));
+  const flare = (o.flare ?? 0);
+  const shx = Math.max(3, hx + flare * (yHipUse - yHem) / Math.max(1, yHipUse - (yW - 60)));
+  const shy = yHem + Math.max(0, Math.min(5, flare * 0.15));
+  half.push(P('SH', shx, shy));
+  half.push(...C({ x: shx, y: shy }, { x: shx * 0.68, y: yHem + 0.3 }, { x: shx * 0.33, y: yHem }, { x: 0, y: yHem }, 5));
+  half.push(P(back ? 'CBH' : 'CFH', 0, yHem));
+  return { half, formulas: S.formulas, pleatNames: marks.map(m => m.nm + 'a') };
+}
+/** 铅笔裙后片（后中破缝 + 开衩，整片右半边作为成对裁片） */
+export function pencilBack(half, o) {
+  const iH = half.length - 1, hem = half[iH].y, vl = o.vent ?? 16, vw = 4;
+  const pts = half.map(p => ({ ...p }));
+  pts[0].x = 0.6; // 后中略收
+  pts.splice(iH, 1, P('CBH', vw * -1, hem), P('VB', -vw, hem + vl - 1.5), P('VT', 0, hem + vl));
+  return pts;
+}
+/** 多片裙（n 片，含鱼尾、太阳裙）：每片左右对称，中线在 x=0。o: gores length flareFrom flare circle */
+export function buildGores(M0, lm, o) {
+  const M = measures(M0, lm), n = o.gores || 8;
+  const yW = lm.yWaist, yH = yW - M.WL, L = o.length ?? 70, yHem = yW - L;
+  const ww = (M.W + (o.waistEase ?? 2)) / n / 2, hw = (M.Hp + (o.hipEase ?? 4)) / n / 2;
+  if (o.circle) { // 太阳裙：每片是一个扇形
+    const r = (M.W + (o.waistEase ?? 2)) / (2 * Math.PI) * (o.circle === 0.5 ? 2 : 1), a = Math.PI / n * (o.circle === 0.5 ? 0.5 : 1);
+    const yA = yW + r, pts = [];
+    const arc = (rr, from, to, k) => { const out = []; for (let i = 0; i <= k; i++) { const t = from + (to - from) * i / k; out.push({ x: rr * Math.sin(t), y: yA - rr * Math.cos(t) }); } return out; };
+    const top = arc(r, -a, a, 4), bot = arc(r + L, a, -a, 10);
+    pts.push(P('TL', top[0].x, top[0].y), ...top.slice(1, -1), P('TR', top[4].x, top[4].y), P('BR', bot[0].x, bot[0].y), ...bot.slice(1, -1), P('BL', bot[10].x, bot[10].y));
+    return { pts, n };
+  }
+  const yF = o.flareFrom != null ? yW - o.flareFrom : yH;
+  const kn = o.mermaid ? hw * 0.86 : hw;
+  const he = kn + (o.flare ?? 6);
+  const pts = [P('TL', -ww, yW)];
+  pts.push(...C({ x: -ww, y: yW }, { x: -hw, y: yW - 5 }, { x: -hw, y: yH + 4 }, { x: -hw, y: yH }, 3), P('HL', -hw, yH));
+  if (yF < yH - 2) pts.push(P('KL', -kn, yF));
+  pts.push(...C({ x: -kn, y: Math.min(yF, yH) }, { x: -kn, y: Math.min(yF, yH) - 8 }, { x: -he * 0.85, y: yHem + 10 }, { x: -he, y: yHem + 1.2 }, 4));
+  pts.push(P('BL', -he, yHem + 1.2), ...C({ x: -he, y: yHem + 1.2 }, { x: -he * 0.4, y: yHem }, { x: he * 0.4, y: yHem }, { x: he, y: yHem + 1.2 }, 5), P('BR', he, yHem + 1.2));
+  pts.push(...C({ x: he, y: yHem + 1.2 }, { x: he * 0.85, y: yHem + 10 }, { x: kn, y: Math.min(yF, yH) - 8 }, { x: kn, y: Math.min(yF, yH) }, 4));
+  if (yF < yH - 2) pts.push(P('KR', kn, yF));
+  pts.push(P('HR', hw, yH), ...C({ x: hw, y: yH }, { x: hw, y: yH + 4 }, { x: hw, y: yW - 5 }, { x: ww, y: yW }, 3), P('TR', ww, yW));
+  return { pts: dedupe(pts).reverse(), n };
+}
+
+// ======================================================================
+// 裤子（左腿；挺缝线 x=0，侧缝在 +x）
+// ======================================================================
+/** o: length rise hipEase waistEase knee hem fCrotchAdj bCrotchAdj backRaise lowRise */
+export function buildPants(sys, M0, lm, o, back = false) {
+  const PF = pantsFrame(sys, M0, lm), M = PF.M;
+  const drop = o.lowRise || 0;
+  const yW = lm.yWaist, yWt = yW - drop, yH = lm.yHip, yC = yW - M.CR - (o.rise || 0), yK = lm.yKnee, yHem = yW - (o.length ?? 95);
+  const hip = (M.Hp + (o.hipEase ?? 6)) / 4 + (back ? 1 : -1);
+  const ce = back ? PF.bExt + (o.bCrotchAdj || 0) : PF.fExt + (o.fCrotchAdj || 0);
+  const span = hip + ce, xc = -span / 2 + ce;
+  const waist = (M.W + (o.waistEase ?? 2) + drop * 1.6) / 4 + (back ? 1 : -1);
+  const dw = (o.yoke && back) ? 0 : back ? 2.5 : 1.6;
+  const knee = (o.knee ?? 44) / 2 + (back ? 1 : -1), hem = (o.hem ?? 40) / 2 + (back ? 1 : -1);
+  const short = yHem > yK - 2;
+  const pts = [];
+  if (!back) {
+    const cfw = { x: xc + 0.8, y: yWt };
+    pts.push(P('CFW', cfw.x, cfw.y));
+    if (dw) pts.push(P('WDi', -dw / 2, yWt), P('WDa', 0, yWt - 8), P('WDo', dw / 2, yWt));
+    const swx = cfw.x + waist + dw;
+    pts.push(P('SW', swx, yWt + 0.5));
+    pts.push(...C({ x: swx, y: yWt + 0.5 }, { x: swx + 1.5, y: yWt - 5 }, { x: xc + hip, y: yH + 6 }, { x: xc + hip, y: yH }, 4), P('SHip', xc + hip, yH));
+  } else {
+    const br = PF.backRaise + (o.backRaiseAdj || 0);
+    const cbw = { x: xc + span * PF.cbSlant * 0.25 + 1.5, y: yWt + br };
+    pts.push(P('CBW', cbw.x, cbw.y));
+    const dx = cbw.x + waist * 0.5;
+    if (dw) pts.push(P('WDi', dx - dw / 2, yWt + br * 0.62), P('WDa', dx, yWt - 11), P('WDo', dx + dw / 2, yWt + br * 0.5));
+    const swx = cbw.x + waist + dw;
+    pts.push(P('SW', swx, yWt + 0.5));
+    pts.push(...C({ x: swx, y: yWt + 0.5 }, { x: swx + 1.5, y: yWt - 5 }, { x: xc + hip, y: yH + 6 }, { x: xc + hip, y: yH }, 4), P('SHip', xc + hip, yH));
+  }
+  if (short) {
+    const hx = xc + hip + 1.2;
+    pts.push(P('SHem', hx, yHem), P('IHem', xc - ce + 2.5, yHem + 2));
+  } else {
+    pts.push(...C({ x: xc + hip, y: yH }, { x: xc + hip, y: yH - 10 }, { x: knee + 1, y: yK + 15 }, { x: knee, y: yK }, 4));
+    pts.push(P('SK', knee, yK), P('SHem', hem, yHem), P('IHem', -hem, yHem), P('IK', -knee, yK));
+    pts.push(...C({ x: -knee, y: yK }, { x: -knee - (back ? 1 : 0.5), y: yK + 12 }, { x: xc - ce + (back ? 2 : 1), y: yC - (back ? 4 : 3) }, { x: xc - ce, y: yC - (back ? 1.2 : 0) }, 4));
+  }
+  const cpy = yC - (back ? 1.2 : 0);
+  pts.push(P('CP', xc - ce, cpy));
+  if (!back) {
+    pts.push(...C({ x: xc - ce, y: cpy }, { x: xc - ce * 0.4, y: cpy + 0.3 }, { x: xc, y: cpy + (yH - cpy) * 0.4 }, { x: xc, y: yH - 1 }, 5));
+    pts.push(P('CFH', xc, yH - 1));
+  } else {
+    pts.push(...C({ x: xc - ce, y: cpy }, { x: xc - ce * 0.35, y: cpy + 0.4 }, { x: xc + 0.6, y: cpy + (yH - cpy) * 0.35 }, { x: xc + 1.2, y: yH - 2 }, 5));
+    pts.push(P('CBH', xc + 1.2, yH - 2));
+  }
+  return { pts, formulas: PF.formulas };
+}
+
+/** 用一条直线把多边形切成两块（用于育克、拼接）；切点命名 a/b */
+export function splitPoly(pts, A, B, na = 'K1', nb = 'K2') {
+  const side = p => (B.x - A.x) * (p.y - A.y) - (B.y - A.y) * (p.x - A.x);
+  const n = pts.length, cuts = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], q = pts[(i + 1) % n], sp = side(p), sq = side(q);
+    if ((sp > 0) !== (sq > 0) && Math.abs(sp - sq) > 1e-9) { const t = sp / (sp - sq); cuts.push({ i, pt: lerpP(p, q, t) }); }
+  }
+  if (cuts.length !== 2) return null;
+  const [c1, c2] = cuts;
+  const polyA = [P(na, c1.pt.x, c1.pt.y), ...pts.slice(c1.i + 1, c2.i + 1).map(p => ({ ...p })), P(nb, c2.pt.x, c2.pt.y)];
+  const polyB = [P(nb, c2.pt.x, c2.pt.y), ...pts.slice(c2.i + 1).map(p => ({ ...p })), ...pts.slice(0, c1.i + 1).map(p => ({ ...p })), P(na, c1.pt.x, c1.pt.y)];
+  return [dedupe(polyA), dedupe(polyB)];
+}
