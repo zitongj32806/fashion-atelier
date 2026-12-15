@@ -17,9 +17,10 @@ export const LOCATIONS = {
   boutique: ['品牌精品店', 'Boutique', '创立品牌、发布系列、布置橱窗'],
   photo: ['摄影棚', 'Studio Photo', '给作品拍杂志封面和海报'],
   kiosk: ['潮流公告', 'Tendances', '本周流行与季节活动'],
+  school: ['工艺学堂', "École d'Atelier", '做工小游戏练习场 · 教学关 · 每日一题 · 立裁课程'],
 };
 
-const TOPS = {studio: 16, mall: 21.5, runway: 18.5, academy: 27, commission: 10.5, dye: 12.5, gallery: 15.5, cafe: 11, boutique: 11.5, photo: 12, station: 11.5, kiosk: 8.5};
+const TOPS = {studio: 16, mall: 21.5, runway: 18.5, academy: 27, commission: 10.5, dye: 12.5, gallery: 15.5, cafe: 11, boutique: 11.5, photo: 12, station: 11.5, kiosk: 8.5, school: 14};
 // ---------- 几何与材质工具 ----------
 const gcache = new Map();
 function rboxGeo(w, h, d, b = 0.18) {
@@ -486,6 +487,21 @@ export class Town3D {
       this._door(g, 0, 5, { w: 2.8, h: 4.4, color: '#c9a15e', steps: false });
       for (const s of [-1, 1]) { g.add(box(1.4, 1, 1.4, M('#e7e0d2'), s * 11.5, 0.5, 8, 0.1)); g.add(mesh(new THREE.SphereGeometry(1.1, 14, 10), M('#7fa977'), s * 11.5, 2, 8)); }
       this._place('gallery', g, 30, -36, null, 14);
+    }
+    // 工艺学堂：奶油色学堂 + 墨蓝山墙 + 门口的大线轴和顶针
+    {
+      const g = new THREE.Group(); g.userData.h = 15;
+      this._walls(g, 11, 7.5, 8, '#f3ead8');
+      this._gable(g, 11, 8, 7.5, 4.2, '#3b4a68', 0.7);
+      this._door(g, 0, 4, { w: 2.4, h: 3.8, color: '#3b4a68' });
+      for (const x of [-3.6, 3.6]) { this._window(g, x, 2.6, 4.05, 1.8, 2.4, { arch: true }); this._window(g, x, 6, 4.05, 1.4, 1.4, {}); }
+      this._sign(g, 0, 8.6, 4.4, '工艺学堂', '✂', { w: 4.8, bg: '#fffaf3' });
+      const sp = new THREE.Group(); sp.position.set(6.6, 0, 5.2);
+      sp.add(mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.4, 24), M('#c9a15e'), 0, 0.2, 0), mesh(new THREE.CylinderGeometry(1.1, 1.1, 2.6, 24), M('#b2322e'), 0, 1.7, 0), mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.4, 24), M('#c9a15e'), 0, 3.2, 0));
+      g.add(sp);
+      const th = mesh(new THREE.CylinderGeometry(0.9, 1.1, 1.8, 20, 1, true), M('#c0c3c8', { side: THREE.DoubleSide }), -6.4, 0.9, 5.4); g.add(th);
+      g.add(mesh(new THREE.SphereGeometry(0.9, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), M('#c0c3c8'), -6.4, 1.8, 5.4));
+      this._place('school', g, -22, 51, null, 11);
     }
     // 咖啡馆：奶黄小店 + 红白遮阳篷 + 露天桌椅
     {

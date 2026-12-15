@@ -261,6 +261,14 @@ export function buildGarment(o) {
       sink.add(Im.v0 + near(Im), Ir.v0 + near(Ir), 0.35);
     }
   }
+  // 抽褶（立裁里做的）：沿这段边把布收短，3D 里自然皱起来
+  for (const I of instances) for (const g of I.piece.gathers || []) {
+    const seq = sideSeq(I, { from: g.from, to: g.to }, false); if (!seq || seq.verts.length < 3) continue;
+    for (let k = 0; k + 1 < seq.verts.length; k++) {
+      const a = seq.verts[k] - I.v0, b = seq.verts[k + 1] - I.v0;
+      sink.add(seq.verts[k], seq.verts[k + 1], Math.hypot(I.xy[a * 2] - I.xy[b * 2], I.xy[a * 2 + 1] - I.xy[b * 2 + 1]) * (g.ratio || 0.6));
+    }
+  }
   sim.setSew(Uint32Array.from(sw), Float32Array.from(swr));
 
   // ---- 配件锚点 ----

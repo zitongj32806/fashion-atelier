@@ -1,3 +1,4 @@
+import { openPractice, practiceStats } from './practice.js';
 import { pickGames, getGame, addSkill, skillBonus, skillsHTML, fineUnlocked, FINE_MIN, skillLv, SKILLS } from './craft.js';
 import { money, moneyText, COIN, tape, PIN, stamp, CHALK_TICK } from './motif.js';
 import { cutTransition } from './transition.js';
@@ -106,7 +107,7 @@ function openMapNow() {
   const nextLv = CAREER.find(lv => !profile.career[lv.id]);
   const st = ev ? eventState(ev) : null;
   town.setBadges({
-    commission: `${boardOrders().length} 单`, cafe: canClaimDaily() ? '可领取' : '', academy: nextLv ? `第 ${CAREER.indexOf(nextLv) + 1} 关` : '',
+    school: `${practiceStats().badges.length} 枚徽章`, commission: `${boardOrders().length} 单`, cafe: canClaimDaily() ? '可领取' : '', academy: nextLv ? `第 ${CAREER.indexOf(nextLv) + 1} 关` : '',
     runway: session.mode === 'week' ? '比赛中' : '', studio: session.mode !== 'free' ? '进行中' : '',
     gallery: `${ACHIEVEMENTS.filter(a => a.t(profile)).length}/${ACHIEVEMENTS.length}`,
     kiosk: st && st.n >= EVENT_GOAL && !st.claimed ? '可领奖' : `第${tr.key.week}周`, boutique: profile.brand ? '' : '可创立', station: profile.travel.passes.length ? '' : '新',
@@ -129,6 +130,7 @@ function enterLoc(id) {
   if (id === 'mall') return openShop();
   if (id === 'runway') return openWeek();
   if (id === 'academy') return openCareer();
+  if (id === 'school') return openPractice();
   if (id === 'commission') return openBoard();
   if (id === 'dye') return openDyeHouse();
   if (id === 'gallery') return openGallery();

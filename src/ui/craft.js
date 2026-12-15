@@ -5,6 +5,7 @@ import { getTrim } from '../render/trims.js';
 import { playCut, playSew, playPin } from './minigames.js';
 import { playPress, playMarker, playPlaid, playZip, playButtons, playQC } from './minigames2.js';
 import { playDrape } from './drapegame.js';
+import { playClip, playEase, playBlind, playButtonhole, playShape, playPleat, playMeasure } from './minigames3.js';
 
 export const SKILLS = [
   { id: 'cut', zh: '裁剪' }, { id: 'marker', zh: '排料' }, { id: 'sew', zh: '缝纫' },
@@ -12,6 +13,7 @@ export const SKILLS = [
 ];
 const hasGroup = (...gs) => (state.trims || []).some(t => gs.includes(getTrim(t.type)?.group));
 const STRIPY = ['stripe', 'gingham', 'tartan', 'houndstooth'];
+const hasZone = z => (state.pieces || []).some(p => p.zone && p.zone.type === z);
 
 export const GAMES = [
   { id: 'cut', zh: '裁剪', desc: '拖着剪刀沿纸样净线剪下来', play: playCut, icon: '✂', skill: 'cut' },
@@ -24,6 +26,13 @@ export const GAMES = [
   { id: 'zip', zh: '装拉链', desc: '压脚贴着拉链齿走直线', play: playZip, icon: '⫶', skill: 'sew', when: () => hasGroup('zip'), need: '用了拉链' },
   { id: 'buttons', zh: '钉扣', desc: '在门襟上点出扣位，扣距要均匀', play: playButtons, icon: '◉', skill: 'sew', when: () => hasGroup('button', 'cn'), need: '用了纽扣' },
   { id: 'drape', zh: '立裁练习', desc: '把白坯布别到人台上：布纹要正、要抚平', play: playDrape, icon: '⌂', skill: 'drape' },
+  { id: 'clip', zh: '剪牙口', desc: '弧线缝份上按间距剪口，不能剪过线', play: playClip, icon: '⋎', skill: 'cut' },
+  { id: 'blind', zh: '手缝暗缲', desc: '挑针要小、针距要匀，正面不露线', play: playBlind, icon: '⌇', skill: 'sew' },
+  { id: 'pleat', zh: '打褶', desc: '把折线叠到放置线上，褶宽一致', play: playPleat, icon: '⫴', skill: 'press' },
+  { id: 'measure', zh: '量体', desc: '软尺放对位置、放平，量准三围', play: playMeasure, icon: '📏', skill: 'qc' },
+  { id: 'ease', zh: '绱袖吃势', desc: '把袖山吃量均匀分到肩点两侧', play: playEase, icon: '◠', skill: 'sew', when: () => hasZone('arm'), need: '有袖子' },
+  { id: 'shape', zh: '归拔', desc: '用熨斗把边线归拢或拔开到目标弧线', play: playShape, icon: '♨', skill: 'press', when: () => hasZone('leg') || hasZone('arm'), need: '有裤腿或袖子' },
+  { id: 'buttonhole', zh: '锁扣眼', desc: '沿扣眼一圈锁边，针密均匀', play: playButtonhole, icon: '⊂⊃', skill: 'sew', when: () => hasGroup('button', 'cn'), need: '用了纽扣' },
 ];
 export const getGame = id => GAMES.find(g => g.id === id);
 

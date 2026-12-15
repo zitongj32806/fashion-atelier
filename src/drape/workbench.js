@@ -1,5 +1,7 @@
-// 立裁工作台：在 3D 人台上披白坯布 → 别针、抚平、捏省 → 划粉画轮廓 → 取下展平成纸样 → 存进纸样仓库
-// 坯布一开始是平的，所以剪下来的形状在坯布原来的平面坐标里，就是平面纸样（真实立裁也是这样取下来修顺的）。
+// 立裁工作台
+// 在 3D 人台上披白坯布 → 别针、抚平、捏省、褶裥、抽褶 → 划粉、剪口 → 取下展平成纸样 → 存进纸样仓库
+// 每个立裁项目自动保存（坯布在人台上的样子、针、省、划粉、已取下的布块和版本），随时可以接着做。
+// 坯布一开始是平的，剪下来的形状在坯布原来的平面坐标里就是平面纸样（真实立裁也是这样取下来修顺的）。
 // 只读取人台和制版工具，不改动原来的打版、导出代码。
 import * as THREE from 'three';
 import { OrbitControls } from '../../vendor/OrbitControls.js';
@@ -12,42 +14,25 @@ import { buildGarment } from '../sim/garment3d.js';
 import { locate } from '../sim/mesher.js';
 import { autoLayout } from '../patterns/blocks.js';
 import { getFabric } from '../render/fabrics.js';
-import { maxPixelRatio, isTouch } from '../ui/device.js';
+import { maxPixelRatio } from '../ui/device.js';
 import * as sfx from '../ui/sfx.js';
 import { truePattern, detectSeams } from './flatten.js';
+import { PLANS, ADDONS, panelSpec, DRAPE_LESSONS } from './panels.js';
+import { listProjects, getProject, putProject, deleteProject, newId, f32ToB64, b64ToF32, projectFile, parseProjectFile } from './store.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SPACING = 1.8;
+const TRY_FABRICS = [['muslin', '坯布'], ['satin', '缎面'], ['crepe', '双绉'], ['chiffon', '雪纺'], ['wool', '羊毛呢'], ['denim', '牛仔'], ['jersey', '针织']];
+const when = t => { const d = (Date.now() - t) / 1000; return d < 60 ? '刚刚' : d < 3600 ? Math.round(d / 60) + ' 分钟前' : d < 86400 ? Math.round(d / 3600) + ' 小时前' : new Date(t).toLocaleDateString('zh-CN'); };
 
-/** 要做的款式 → 需要披的布块 */
-const PLANS = {
-  bodice: { zh: '上衣原型', garment: 'bodice', panels: ['front', 'back'] },
-  skirt: { zh: '半裙', garment: 'skirt', panels: ['skirtF', 'skirtB'] },
-  dress: { zh: '连衣裙', garment: 'dress', panels: ['front', 'back', 'skirtF', 'skirtB'] },
-  free: { zh: '自由披挂', garment: 'bodice', panels: ['freeF', 'freeB'] },
-};
-function panelSpec(id, lm, M) {
-  const top = lm.yNeck + 7, sk = lm.yWaist + 5;
-  const S = {
-    front: { zh: '前片', side: 'front', fold: true, u: [-5, M.B / 4 + 9], v: [lm.yWaist - 9, top], tip: '上衣前片：前中对折。在胸围线以上抚平、别肩线，腰部余量捏成腰省。' },
-    back: { zh: '后片', side: 'back', fold: false, u: [-5, M.B / 4 + 7], v: [lm.yWaist - 9, top], tip: '上衣后片：后中开缝（左右两片）。肩胛骨下的余量可以捏成腰省。' },
-    skirtF: { zh: '前裙片', side: 'front', fold: true, u: [-5, M.Hp / 4 + 11], v: [lm.yWaist - 62, sk], tip: '前裙片：前中对折。臀围线以上抚平，腰部余量捏成腰省；下摆可以放开做 A 字。' },
-    skirtB: { zh: '后裙片', side: 'back', fold: false, u: [-5, M.Hp / 4 + 11], v: [lm.yWaist - 62, sk], tip: '后裙片：后中开缝，可以装拉链。' },
-    freeF: { zh: '前片（自由）', side: 'front', fold: false, u: [-30, 30], v: [lm.yHip - 25, top], tip: '一大块坯布，随你披挂、打褶、做垂坠领。' },
-    freeB: { zh: '后片（自由）', side: 'back', fold: false, u: [-30, 30], v: [lm.yHip - 25, top], tip: '一大块坯布，随你披挂。' },
-  };
-  return { id, ...S[id] };
-}
-
-export function openDrape(X) {
-  if (document.getElementById('drapeWB')) return;
-  const M = { ...state.M }, gender = state.gender;
+export async function openDrape(X, opts = {}) {
+  if (document.getElementById('drapeWB')) return document.getElementById('drapeWB');
   const root = document.createElement('div'); root.id = 'drapeWB'; root.className = 'dwb';
   root.innerHTML = `
-    <div class="dwbar"><b>立裁工作台</b><small class="en">Draping</small>
+    <div class="dwbar"><b>立裁工作台</b><small class="en">Draping</small><span class="dwproj" id="dwProjName"></span>
       <span class="dwsteps"><i data-s="0">① 选布块</i><i data-s="1">② 披布 · 别针</i><i data-s="2">③ 划粉</i><i data-s="3">④ 取下展平</i></span>
-      <button class="x" id="dwClose" aria-label="关闭">✕</button></div>
-    <div class="dwmain"><div class="dwview" id="dwView"><div class="dwhint" id="dwHint"></div></div><aside class="dwside" id="dwSide"></aside></div>`;
+      <span class="dwsaved" id="dwSaved"></span><button class="x" id="dwClose" aria-label="关闭">✕</button></div>
+    <div class="dwmain"><div class="dwview" id="dwView"><div class="dwhint" id="dwHint" hidden></div><div class="dwlesson" id="dwLesson" hidden></div></div><aside class="dwside" id="dwSide"></aside></div>`;
   document.body.appendChild(root);
   sfx.paper();
 
@@ -64,191 +49,285 @@ export function openDrape(X) {
   const fill = new THREE.DirectionalLight('#dfe6f5', 0.6); fill.position.set(-150, 80, 120); scene.add(fill);
   const camera = new THREE.PerspectiveCamera(30, 1, 1, 3000);
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true; controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+  controls.enableDamping = true; controls.zoomSpeed = 1.6; controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
   renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
-
-  const body = createBody(M, gender), lm = body.lm;
-  const fm = buildFormMesh(body, 0.9);
-  {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(fm.positions, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(fm.normals, 3));
-    geo.setIndex(new THREE.BufferAttribute(fm.indices, 1));
-    scene.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#dccbb0', roughness: 0.9 })));
-    const tapeMat = new THREE.MeshStandardMaterial({ color: '#2a2224', roughness: 0.75 });
-    for (const t of formTapes(body, fm.sdf, fm.grad)) {
-      const curve = new THREE.CatmullRomCurve3(t.pts.map(p => new THREE.Vector3(p[0], p[1], p[2])), t.closed, 'centripetal');
-      scene.add(new THREE.Mesh(new THREE.TubeGeometry(curve, t.pts.length * 3, 0.16, 6, t.closed), tapeMat));
-    }
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, Math.max(10, body.y0), 16), new THREE.MeshStandardMaterial({ color: '#6d5a46', roughness: 0.5 }));
-    pole.position.y = body.y0 / 2; scene.add(pole);
-  }
-  const tapePts = formTapes(body, fm.sdf, fm.grad).flatMap(t => t.pts);
-  controls.target.set(0, (lm.yWaist + lm.yNeck) / 2 - 4, 0);
-  camera.position.set(55, lm.yBust + 20, 170);
-  controls.update();
   const resize = () => { const w = view.clientWidth || 600, h = view.clientHeight || 400; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
   const ro = new ResizeObserver(resize); ro.observe(view); resize();
 
-  // ---------- 状态 ----------
-  const planKey = { bodice: 'bodice', skirt: 'skirt', dress: 'dress' }[({ bodice: 'bodice', dress: 'dress', skirt: 'skirt', pencil: 'skirt', circle: 'skirt', pleated: 'skirt' })[state.garmentId]] || 'bodice';
-  const S = { plan: planKey, done: {}, panel: null, G: null, mesh: null, tex: null, tool: 'drag', pins: new Map(), chalk: [], closed: false, darts: [], pend: null, history: [], snap: true, flat: null, step: 0 };
-  const side = root.querySelector('#dwSide'), hint = root.querySelector('#dwHint');
-  const setHint = t => { hint.innerHTML = t; hint.hidden = !t; };
-  const setStep = n => { S.step = n; root.querySelectorAll('.dwsteps i').forEach(i => i.classList.toggle('on', +i.dataset.s === n)); root.querySelectorAll('.dwsteps i').forEach(i => i.classList.toggle('ok', +i.dataset.s < n)); };
-
-  // ---------- 坯布 ----------
-  const pinGroup = new THREE.Group(); scene.add(pinGroup);
-  const pinGeo = new THREE.SphereGeometry(0.55, 12, 8), pinMat = new THREE.MeshStandardMaterial({ color: '#b2322e', roughness: 0.3 });
-  const shaftGeo = new THREE.CylinderGeometry(0.08, 0.08, 2.6, 6), shaftMat = new THREE.MeshStandardMaterial({ color: '#b9bec8', metalness: 0.9, roughness: 0.25 });
+  // ---------- 人台 ----------
+  const formGroup = new THREE.Group(), tapeGroup = new THREE.Group(), pinGroup = new THREE.Group(), fxGroup = new THREE.Group();
+  scene.add(formGroup, tapeGroup, pinGroup, fxGroup);
+  let body = null, lm = null, fm = null, formMesh = null, M = null, gender = null, stdTapePts = [], tapePts = [];
+  function setForm(M2, g2) {
+    if (body && M && JSON.stringify(M) === JSON.stringify(M2) && gender === g2) return;
+    M = { ...M2 }; gender = g2;
+    formGroup.clear();
+    body = createBody(M, gender); lm = body.lm; fm = buildFormMesh(body, 0.9);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(fm.positions, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(fm.normals, 3)); geo.setIndex(new THREE.BufferAttribute(fm.indices, 1));
+    formMesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#dccbb0', roughness: 0.9 })); formGroup.add(formMesh);
+    const tapeMat = new THREE.MeshStandardMaterial({ color: '#2a2224', roughness: 0.75 });
+    const tapes = formTapes(body, fm.sdf, fm.grad);
+    for (const t of tapes) { const curve = new THREE.CatmullRomCurve3(t.pts.map(p => new THREE.Vector3(p[0], p[1], p[2])), t.closed, 'centripetal'); formGroup.add(new THREE.Mesh(new THREE.TubeGeometry(curve, t.pts.length * 3, 0.16, 6, t.closed), tapeMat)); }
+    stdTapePts = tapes.flatMap(t => t.pts);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, Math.max(10, body.y0), 16), new THREE.MeshStandardMaterial({ color: '#6d5a46', roughness: 0.5 })); pole.position.y = body.y0 / 2; formGroup.add(pole);
+    camera.position.set(55, lm.yBust + 20, 170); controls.target.set(0, (lm.yWaist + lm.yNeck) / 2 - 4, 0); controls.update();
+  }
   function surfaceAt(x, y, z, off) {
     for (let it = 0; it < 6; it++) { const d = fm.sdf(x, y, z), g = fm.grad(x, y, z); x -= g[0] * d; y -= g[1] * d; z -= g[2] * d; }
     const g = fm.grad(x, y, z); return [x + g[0] * off, y + g[1] * off, z + g[2] * off, g];
   }
+  const userTapeMat = new THREE.MeshStandardMaterial({ color: '#b2322e', roughness: 0.6 });
+  const densify = t => { const o = []; for (let i = 0; i + 1 < t.length; i++) { const a = t[i], b = t[i + 1], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]))); for (let k = 0; k < n; k++) o.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, a[2] + (b[2] - a[2]) * k / n]); } if (t.length) o.push(t[t.length - 1]); return o; };
+  function drawUserTapes() {
+    tapeGroup.clear();
+    const all = [...(S.proj?.tapes || []), ...(S.tapeDraft.length >= 2 ? [S.tapeDraft] : [])];
+    for (const t of all) { if (t.length < 2) continue; const curve = new THREE.CatmullRomCurve3(t.map(p => new THREE.Vector3(p[0], p[1], p[2])), false, 'centripetal'); tapeGroup.add(new THREE.Mesh(new THREE.TubeGeometry(curve, t.length * 6, 0.2, 6, false), userTapeMat)); }
+    for (const p of S.tapeDraft) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), userTapeMat); m.position.set(p[0], p[1], p[2]); tapeGroup.add(m); }
+    tapePts = [...stdTapePts, ...(S.proj?.tapes || []).flatMap(t => densify(t))];
+  }
+
+  // ---------- 状态 ----------
+  const S = { proj: null, screen: 'projects', panel: null, ps: null, G: null, I: null, mesh: null, mirrorMesh: null, tex: null, texC: null,
+    tool: 'drag', pins: new Map(), pend: null, history: [], snap: true, heat: false, mirror: false, tryFab: 'muslin', gatherRatio: 0.6, tapeDraft: [], measure: [], flat: null, snapped: 0, taken: false };
+  const side = root.querySelector('#dwSide'), hint = root.querySelector('#dwHint'), lessonEl = root.querySelector('#dwLesson');
+  // 小屏默认收起课程清单，只显示当前这一步；点一下展开/收起
+  if (innerWidth < 900 || innerHeight < 560) lessonEl.classList.add('mini');
+  lessonEl.onclick = () => lessonEl.classList.toggle('mini');
+  const setHint = t => { hint.innerHTML = t || ''; hint.hidden = !t; };
+  const setStep = n => root.querySelectorAll('.dwsteps i').forEach(i => { i.classList.toggle('on', +i.dataset.s === n); i.classList.toggle('ok', n >= 0 && +i.dataset.s < n); });
+  const savedEl = root.querySelector('#dwSaved');
+  const showSaved = t => { savedEl.textContent = t; savedEl.classList.add('on'); clearTimeout(showSaved.t); showSaved.t = setTimeout(() => savedEl.classList.remove('on'), 1500); };
+  const planOf = () => PLANS[S.proj.plan] || PLANS.bodice;
+  const panelIds = () => [...planOf().panels, ...(S.proj.addons || [])];
+
+  // ---------- 保存 ----------
+  let saveT = 0, lastThumb = 0;
+  function serializePanel() {
+    if (!S.panel || !S.G || !S.ps) return;
+    const ps = S.ps, sim = S.G.sim;
+    ps.pos = f32ToB64(new Float32Array(sim.pos));
+    ps.pins = [...S.pins.values()].map(r => ({ v: r.v, pos: r.pos, verts: r.verts.map(n => ({ k: n.k, off: n.off })) }));
+    ps.started = true;
+  }
+  function saveSoon(immediate) {
+    if (!S.proj) return Promise.resolve();
+    clearTimeout(saveT);
+    const go = async () => {
+      serializePanel();
+      if (Date.now() - lastThumb > 8000 && S.mesh) { lastThumb = Date.now(); S.proj.thumb = thumb(); }
+      try { await putProject(S.proj); showSaved('已自动保存'); } catch (e) { console.error(e); showSaved('保存失败：浏览器存储空间不足'); }
+    };
+    if (immediate) return go();
+    saveT = setTimeout(go, 700); return Promise.resolve();
+  }
+  function thumb() { const c = document.createElement('canvas'), src = renderer.domElement, h = 120, w = Math.max(1, Math.round(h * src.width / Math.max(1, src.height))); c.width = w; c.height = h; c.getContext('2d').drawImage(src, 0, 0, w, h); return c.toDataURL('image/jpeg', 0.7); }
+
+  // ---------- 坯布 ----------
+  const pinGeo = new THREE.SphereGeometry(0.55, 12, 8), pinMat = new THREE.MeshStandardMaterial({ color: '#b2322e', roughness: 0.3 });
+  const shaftGeo = new THREE.CylinderGeometry(0.08, 0.08, 2.6, 6), shaftMat = new THREE.MeshStandardMaterial({ color: '#b9bec8', metalness: 0.9, roughness: 0.25 });
+  function simParams() {
+    const sim = S.G.sim, f = getFabric(S.tryFab || 'muslin'), bias = S.ps.bias;
+    Object.assign(sim.params, { gravity: 1, stretch: bias ? 0.55 : 1, compress: f.phys.compress, bend: f.phys.bend, damping: 0.05, friction: f.phys.friction, iterations: 4, substeps: 10, maxStrain: bias ? 1.12 : 1.04 });
+    const wf = Math.max(0.45, Math.min(1.6, Math.pow((f.gsm || 130) / 150, 0.38))); sim.gscale.fill(wf); sim.wake();
+  }
+  const blankPanel = bias => ({ bias: !!bias, darts: [], pleats: [], gathers: [], chalk: [], notches: [], closed: false, versions: [] });
   function loadPanel(pid) {
     disposeMuslin();
-    const P = panelSpec(pid, lm, M); S.panel = P;
-    const pts = [{ x: P.u[0], y: P.v[1] }, { x: P.u[1], y: P.v[1] }, { x: P.u[1], y: P.v[0] }, { x: P.u[0], y: P.v[0] }].map(p => ({ ...p, id: uid('m') }));
-    const piece = { id: 'muslin', zh: '坯布', pts, darts: [], tags: [], pair: false, symmetric: false, zone: { type: 'body', angle: P.side === 'back' ? 180 : 0 }, grain: 0, layer: 0, layout: { x: 0, y: 0 }, dy: 0 };
+    const P = panelSpec(pid, lm, M, M.H); S.panel = P;
+    const ps = S.proj.panels[pid] = Object.assign(blankPanel(P.bias), S.proj.panels[pid] || {});
+    S.ps = ps; S.proj.current = pid;
+    const outline = ps.shape ? ps.shape.map(p => ({ x: p.x, y: p.y })) : [{ x: P.u[0], y: P.v[1] }, { x: P.u[1], y: P.v[1] }, { x: P.u[1], y: P.v[0] }, { x: P.u[0], y: P.v[0] }];
+    const pts = outline.map(p => ({ ...p, id: uid('m') }));
+    const piece = { id: 'muslin', zh: '坯布', pts, darts: [], tags: [], pair: false, symmetric: false, zone: { type: P.zone, angle: P.side === 'back' ? 180 : 0 }, grain: 0, layer: 0, layout: { x: 0, y: 0 }, dy: 0 };
     const G = buildGarment({ pieces: [piece], seams: [], trims: [], body, spacing: SPACING, fabricOf: () => ({ thick: 0.3, gsm: 130 }) });
-    const sim = G.sim, I = G.instances[0], f = getFabric('muslin');
-    Object.assign(sim.params, { gravity: 1, stretch: 1, compress: f.phys.compress, bend: f.phys.bend, damping: 0.05, friction: f.phys.friction, iterations: 4, substeps: 10, maxStrain: 1.04 });
-    // 平铺在人台前（或后）面
-    let zmax = 0; for (let y = P.v[0]; y <= P.v[1]; y += 2) { const s = body.torsoAt(Math.min(body.y1 - 0.5, Math.max(body.y0 + 1, y))); zmax = Math.max(zmax, P.side === 'back' ? s.rzB : s.rzF); }
-    const zp = (zmax + 5) * (P.side === 'back' ? -1 : 1);
-    for (let v = 0; v < I.nV; v++) { const x = I.xy[v * 2], y = I.xy[v * 2 + 1]; sim.pos[v * 3] = x; sim.pos[v * 3 + 1] = y; sim.pos[v * 3 + 2] = zp; }
-    sim.prev.set(sim.pos); sim.sewDone = true; sim.time = 1;
-    S.G = G; S.I = I; S.pins = new Map(); S.chalk = []; S.closed = false; S.darts = []; S.pend = null; S.history = []; S.flat = null; S.trimmed = false;
-    // 贴图：坯布 + 经纬线 + 划粉
-    S.texC = document.createElement('canvas'); S.texC.width = 1024; S.texC.height = Math.round(1024 * (P.v[1] - P.v[0]) / (P.u[1] - P.u[0]));
+    S.G = G; S.I = G.instances[0];
+    const sim = G.sim, I = S.I;
+    sim.sewDone = true; sim.time = 1;
+    simParams();
+    S.pins = new Map(); S.pend = null; S.history = []; S.flat = null; S.trimmed = false; S.taken = false; S.snapped = 0; S.measure = []; fxGroup.clear();
+    let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9; for (const p of outline) { u0 = Math.min(u0, p.x); u1 = Math.max(u1, p.x); v0 = Math.min(v0, p.y); v1 = Math.max(v1, p.y); }
+    S.box = { u: [u0, u1], v: [v0, v1] };
+    S.texC = document.createElement('canvas'); S.texC.width = 1024; S.texC.height = Math.max(64, Math.min(2048, Math.round(1024 * (v1 - v0) / (u1 - u0))));
     S.tex = new THREE.CanvasTexture(S.texC); S.tex.colorSpace = THREE.SRGBColorSpace; S.tex.anisotropy = 4;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sim.pos.subarray(0, I.nV * 3)), 3));
-    const uv = new Float32Array(I.nV * 2); for (let v = 0; v < I.nV; v++) { uv[v * 2] = (I.xy[v * 2] - P.u[0]) / (P.u[1] - P.u[0]); uv[v * 2 + 1] = (I.xy[v * 2 + 1] - P.v[0]) / (P.v[1] - P.v[0]); }
-    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(new THREE.BufferAttribute(I.mesh.tris, 1)); geo.computeVertexNormals();
-    S.mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: S.tex, side: THREE.DoubleSide, roughness: 0.95, alphaTest: 0.5, transparent: false }));
-    scene.add(S.mesh);
-    paintTex();
-    // 先在前中（后中）别两根针：领口下和胸围线
-    const pinAt = (u, y) => { let bi = -1, bd = 1e9; for (let v = 0; v < I.nV; v++) { const d = Math.hypot(I.xy[v * 2] - u, I.xy[v * 2 + 1] - y); if (d < bd) { bd = d; bi = v; } } if (bi >= 0) { const s = body.torsoAt(Math.min(body.y1 - 0.5, Math.max(lm.yCrotch + 6, y))); const z = (P.side === 'back' ? -s.rzB : s.rzF) * 1.02; const q = surfaceAt(0, y, z, 0.6); addPin(bi, q); } };
-    // 沿前中（后中）经向线从上往下每 8 cm 别一针，坯布就像真的立裁那样先挂在中线上
-    { const yTop = Math.min(P.v[1] - 4, pid.startsWith('skirt') ? lm.yWaist : (P.side === 'back' ? lm.yNeck - 1.5 : lm.yNeck - 5)), yBot = Math.max(P.v[0] + 3, lm.yCrotch + 8);
-      for (let y = yTop; y >= yBot - 0.1; y -= 8) pinAt(0, y); }
-    S.history = [];
+    const uv = new Float32Array(I.nV * 2); for (let v = 0; v < I.nV; v++) { uv[v * 2] = (I.xy[v * 2] - u0) / (u1 - u0); uv[v * 2 + 1] = (I.xy[v * 2 + 1] - v0) / (v1 - v0); }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(I.nV * 3).fill(1), 3));
+    geo.setIndex(new THREE.BufferAttribute(I.mesh.tris, 1)); geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ map: S.tex, side: THREE.DoubleSide, roughness: 0.95, alphaTest: 0.5, vertexColors: true });
+    S.mesh = new THREE.Mesh(geo, mat); scene.add(S.mesh);
+    S.mirrorMesh = new THREE.Mesh(geo, mat); S.mirrorMesh.scale.x = -1; S.mirrorMesh.visible = S.mirror && P.zone === 'body' && !P.single; scene.add(S.mirrorMesh);
+    // 位置：恢复保存的，或者新披上去
+    const saved = ps.pos ? b64ToF32(ps.pos) : null;
+    if (saved && saved.length === sim.pos.length) { sim.pos.set(saved); sim.prev.set(saved); for (const r of ps.pins || []) addPin(r.v, r.pos, r.verts, true); }
+    else {
+      ps.pins = [];
+      if (P.zone === 'body') wrap(true);
+      anchorPins();
+      if (ps.chalkFromShape) { autoChalk(ps.chalkFromShape); delete ps.chalkFromShape; }
+    }
+    rebuildSew(); paintTex();
     view.classList.toggle('back', P.side === 'back');
-    camera.position.set(P.side === 'back' ? -55 : 55, (P.v[0] + P.v[1]) / 2 + 20, P.side === 'back' ? -170 : 170);
-    controls.target.set(0, (P.v[0] + P.v[1]) / 2, 0); controls.update();
-    wrap();
-    setStep(1); renderSide();
-    setHint('坯布已经沿中线别好、大致包在人台上了。<br>用<b>抚平</b>和<b>别针</b>让它贴住人台，余量用<b>捏省</b>收掉；<br>然后换<b>划粉</b>沿轮廓点一圈，最后「剪下、取下展平」。');
-    setTimeout(() => { if (S.panel && S.panel.id === pid && S.step === 1) setHint(''); }, 9000);
+    frameCam();
+    S.screen = 'drape'; setStep(S.tool === 'chalk' || S.tool === 'notch' ? 2 : 1); renderSide();
+    if (!saved) {
+      setHint(P.zone === 'body' ? '坯布已经沿中线别好、大致包在人台上了。<br>用<b>抚平</b>和<b>别针</b>让它贴住人台，余量用<b>捏省</b>、<b>褶裥</b>或<b>抽褶</b>处理；<br>然后换<b>划粉</b>沿轮廓点一圈，最后「剪下、取下展平」。' : esc(P.tip));
+      setTimeout(() => { if (S.panel && S.panel.id === pid && !S.proj?.lesson) setHint(''); }, 9000);
+    } else setHint('');
+    saveSoon();
+  }
+  function frameCam() {
+    const P = S.panel, back = P.side === 'back';
+    if (P.zone === 'arm') { const A = body.arms[0], c = new THREE.Vector3(A.J.x + A.d.x * 18, A.J.y + A.d.y * 18, A.J.z); controls.target.copy(c); camera.position.set(c.x + 60, c.y + 25, c.z + 120); }
+    else if (P.zone === 'neck') { controls.target.set(0, lm.yNeck + 2, 0); camera.position.set(45, lm.yNeck + 25, -95); }
+    else { camera.position.set(back ? -55 : 55, (S.box.v[0] + S.box.v[1]) / 2 + 20, back ? -170 : 170); controls.target.set(0, (S.box.v[0] + S.box.v[1]) / 2, 0); }
+    controls.update();
   }
   function disposeMuslin() {
-    if (S.mesh) { scene.remove(S.mesh); S.mesh.geometry.dispose(); S.mesh.material.dispose(); S.tex && S.tex.dispose(); }
-    S.mesh = null; S.G = null; pinGroup.clear();
+    if (S.mesh) { scene.remove(S.mesh, S.mirrorMesh); S.mesh.geometry.dispose(); S.mesh.material.dispose(); S.tex && S.tex.dispose(); }
+    S.mesh = null; S.mirrorMesh = null; S.G = null; S.I = null; pinGroup.clear(); fxGroup.clear();
+  }
+  const nearV = (u, v) => { const I = S.I; let bi = -1, bd = 1e9; for (let k = 0; k < I.nV; k++) { const d = Math.hypot(I.xy[k * 2] - u, I.xy[k * 2 + 1] - v); if (d < bd) { bd = d; bi = k; } } return bi; };
+  /** 沿中线（袖中线、领后中）别针 */
+  function anchorPins() {
+    const P = S.panel, sim = S.G.sim, a = P.anchor || 0;
+    let ys = [];
+    if (P.zone === 'arm') ys = [3, -10, -24];
+    else if (P.zone === 'neck') ys = [0, 4];
+    else {
+      const yTop = Math.min(S.box.v[1] - 4, P.id.startsWith('skirt') ? lm.yWaist : (P.side === 'back' ? lm.yNeck - 1.5 : lm.yNeck - 5)), yBot = Math.max(S.box.v[0] + 3, lm.yCrotch + 8);
+      for (let y = yTop; y >= yBot - 0.1; y -= 8) ys.push(y);
+      if (P.id === 'cowl' || P.anchor) ys = ys.filter(y => y < lm.yBust + 2);
+    }
+    for (const y of ys) { const v = nearV(a, y); if (v < 0) continue; const p = [sim.pos[v * 3], sim.pos[v * 3 + 1], sim.pos[v * 3 + 2]]; addPin(v, surfaceAt(p[0], p[1], p[2], 0.6), null, true); }
+    S.history = [];
   }
   const uvOf = c => { const I = S.I; let x = 0, y = 0; for (let k = 0; k < 3; k++) { x += I.xy[c.tri[k] * 2] * c.w[k]; y += I.xy[c.tri[k] * 2 + 1] * c.w[k]; } return [x, y]; };
   const posOf = c => { const p = S.G.sim.pos; const o = [0, 0, 0]; for (let k = 0; k < 3; k++) for (let d = 0; d < 3; d++) o[d] += p[c.tri[k] * 3 + d] * c.w[k]; return o; };
+  const atUV = (u, v) => { const L = locate({ xy: S.I.xy, tris: S.I.mesh.tris }, u, v); return L ? { tri: [L.a, L.b, L.c], w: [L.u, L.v, L.w] } : null; };
+  function autoChalk(poly) { S.ps.chalk = poly.map(([u, v]) => atUV(u, v)).filter(Boolean); S.ps.closed = S.ps.chalk.length >= 3; }
+
   function paintTex() {
-    const P = S.panel, c = S.texC, g = c.getContext('2d'), W = c.width, H = c.height;
-    const X = u => (u - P.u[0]) / (P.u[1] - P.u[0]) * W, Y = v => H - (v - P.v[0]) / (P.v[1] - P.v[0]) * H, s = W / (P.u[1] - P.u[0]);
-    g.fillStyle = '#f2e9d6'; g.fillRect(0, 0, W, H);
+    const P = S.panel, ps = S.ps, c = S.texC, g = c.getContext('2d'), W = c.width, H = c.height, B = S.box;
+    const X = u => (u - B.u[0]) / (B.u[1] - B.u[0]) * W, Y = v => H - (v - B.v[0]) / (B.v[1] - B.v[0]) * H, s = W / (B.u[1] - B.u[0]);
+    const f = getFabric(S.tryFab || 'muslin');
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = S.tryFab && S.tryFab !== 'muslin' ? f.color : '#f2e9d6'; g.fillRect(0, 0, W, H);
     g.globalAlpha = 0.07; for (let y = 0; y < H; y += 2) { g.fillStyle = y % 4 ? '#7a6a50' : '#fff'; g.fillRect(0, y, W, 1); } for (let x = 0; x < W; x += 3) { g.fillStyle = '#7a6a50'; g.fillRect(x, 0, 1, H); } g.globalAlpha = 1;
-    // 5 cm 格（很淡）
     g.strokeStyle = 'rgba(120,100,70,.12)'; g.lineWidth = 1;
-    for (let u = Math.ceil(P.u[0] / 5) * 5; u < P.u[1]; u += 5) { g.beginPath(); g.moveTo(X(u), 0); g.lineTo(X(u), H); g.stroke(); }
-    for (let v = Math.ceil(P.v[0] / 5) * 5; v < P.v[1]; v += 5) { g.beginPath(); g.moveTo(0, Y(v)); g.lineTo(W, Y(v)); g.stroke(); }
-    // 经向线（前中 / 后中）与纬向线（胸围 / 臀围）
-    g.strokeStyle = '#b2322e'; g.lineWidth = Math.max(2, s * 0.18); g.setLineDash([s * 1.2, s * 0.4, s * 0.2, s * 0.4]);
-    g.beginPath(); g.moveTo(X(0), 0); g.lineTo(X(0), H); g.stroke();
-    const cross = P.id.startsWith('skirt') ? lm.yHip : lm.yBust;
-    g.strokeStyle = '#2f5d8a'; g.beginPath(); g.moveTo(0, Y(cross)); g.lineTo(W, Y(cross)); g.stroke(); g.setLineDash([]);
-    g.fillStyle = '#b2322e'; g.font = `${Math.round(s * 1.4)}px sans-serif`; g.fillText(P.side === 'back' ? '后中 · 经向' : '前中 · 经向', X(0) + 6, s * 2.5);
-    g.fillStyle = '#2f5d8a'; g.fillText(P.id.startsWith('skirt') ? '臀围线 · 纬向' : '胸围线 · 纬向', X(P.u[1]) - s * 12, Y(cross) - 6);
-    // 省道标记
-    for (const d of S.darts) { const [a, b, p] = [d.A, d.B, d.P]; g.strokeStyle = '#2f5d8a'; g.lineWidth = 3; g.beginPath(); g.moveTo(X(a[0]), Y(a[1])); g.lineTo(X(p[0]), Y(p[1])); g.lineTo(X(b[0]), Y(b[1])); g.stroke(); }
-    // 划粉线
-    if (S.chalk.length) {
-      const pts = S.chalk.map(uvOf);
-      g.strokeStyle = '#2f5d8a'; g.lineWidth = Math.max(3, s * 0.3); g.lineJoin = 'round'; g.lineCap = 'round';
-      g.beginPath(); pts.forEach(([u, v], i) => i ? g.lineTo(X(u), Y(v)) : g.moveTo(X(u), Y(v))); if (S.closed) g.closePath(); g.stroke();
-      g.fillStyle = '#2f5d8a'; for (const [u, v] of pts) { g.beginPath(); g.arc(X(u), Y(v), Math.max(4, s * 0.35), 0, 7); g.fill(); }
-      // 剪掉外面
-      if (S.trimmed && S.closed) { g.globalCompositeOperation = 'destination-in'; g.beginPath(); pts.forEach(([u, v], i) => i ? g.lineTo(X(u), Y(v)) : g.moveTo(X(u), Y(v))); g.closePath(); g.fillStyle = '#000'; g.fill(); g.globalCompositeOperation = 'source-over'; }
+    for (let u = Math.ceil(B.u[0] / 5) * 5; u < B.u[1]; u += 5) { g.beginPath(); g.moveTo(X(u), 0); g.lineTo(X(u), H); g.stroke(); }
+    for (let v = Math.ceil(B.v[0] / 5) * 5; v < B.v[1]; v += 5) { g.beginPath(); g.moveTo(0, Y(v)); g.lineTo(W, Y(v)); g.stroke(); }
+    // 经向 / 纬向线（斜裁时转 45°）
+    const a0 = P.anchor || 0, cross = P.zone === 'arm' ? -12 : P.zone === 'neck' ? 2 : P.id.startsWith('skirt') ? lm.yHip : lm.yBust;
+    g.lineWidth = Math.max(2, s * 0.18); g.setLineDash([s * 1.2, s * 0.4, s * 0.2, s * 0.4]);
+    const L = 400;
+    if (ps.bias) {
+      g.strokeStyle = '#b2322e'; g.beginPath(); g.moveTo(X(a0 - L), Y(cross - L)); g.lineTo(X(a0 + L), Y(cross + L)); g.stroke();
+      g.strokeStyle = '#2f5d8a'; g.beginPath(); g.moveTo(X(a0 - L), Y(cross + L)); g.lineTo(X(a0 + L), Y(cross - L)); g.stroke();
+      g.setLineDash([]); g.lineWidth = 1.5; g.strokeStyle = 'rgba(178,50,46,.5)'; g.beginPath(); g.moveTo(X(a0), 0); g.lineTo(X(a0), H); g.stroke();
+    } else {
+      g.strokeStyle = '#b2322e'; g.beginPath(); g.moveTo(X(a0), 0); g.lineTo(X(a0), H); g.stroke();
+      g.strokeStyle = '#2f5d8a'; g.beginPath(); g.moveTo(0, Y(cross)); g.lineTo(W, Y(cross)); g.stroke();
     }
+    g.setLineDash([]);
+    g.fillStyle = '#b2322e'; g.font = `${Math.round(Math.max(14, s * 1.3))}px sans-serif`;
+    const ctr = P.zone === 'arm' ? '袖中' : P.zone === 'neck' ? '领后中' : P.side === 'back' ? '后中' : P.anchor ? '布纹' : '前中';
+    g.fillText(ps.bias ? `${ctr} · 斜裁 45°` : `${ctr} · 经向`, X(a0) + 6, Math.max(20, s * 2.5));
+    // 省、褶、抽褶
+    g.lineWidth = 3; g.strokeStyle = '#2f5d8a';
+    for (const d of ps.darts) { g.beginPath(); g.moveTo(X(d.A[0]), Y(d.A[1])); g.lineTo(X(d.P[0]), Y(d.P[1])); g.lineTo(X(d.B[0]), Y(d.B[1])); g.stroke(); }
+    for (const d of ps.pleats) { const m = [(d.A[0] + d.B[0]) / 2, (d.A[1] + d.B[1]) / 2], o = [d.P[0] - m[0], d.P[1] - m[1]]; g.beginPath(); g.moveTo(X(d.A[0]), Y(d.A[1])); g.lineTo(X(d.A[0] + o[0]), Y(d.A[1] + o[1])); g.moveTo(X(d.B[0]), Y(d.B[1])); g.lineTo(X(d.B[0] + o[0]), Y(d.B[1] + o[1])); g.stroke(); }
+    g.strokeStyle = '#c98a3d';
+    for (const q of ps.gathers) { g.beginPath(); const n = 24; for (let k = 0; k <= n; k++) { const t = k / n, u = q.A[0] + (q.B[0] - q.A[0]) * t, v = q.A[1] + (q.B[1] - q.A[1]) * t; const yy = Y(v) + Math.sin(k * 1.7) * 5; k ? g.lineTo(X(u), yy) : g.moveTo(X(u), yy); } g.stroke(); }
+    // 划粉线
+    if (ps.chalk.length) {
+      const pts = ps.chalk.map(uvOf);
+      g.strokeStyle = '#2f5d8a'; g.lineWidth = Math.max(3, s * 0.3); g.lineJoin = 'round'; g.lineCap = 'round';
+      g.beginPath(); pts.forEach(([u, v], i) => i ? g.lineTo(X(u), Y(v)) : g.moveTo(X(u), Y(v))); if (ps.closed) g.closePath(); g.stroke();
+      g.fillStyle = '#2f5d8a'; for (const [u, v] of pts) { g.beginPath(); g.arc(X(u), Y(v), Math.max(4, s * 0.35), 0, 7); g.fill(); }
+      if (S.trimmed && ps.closed) { g.globalCompositeOperation = 'destination-in'; g.beginPath(); pts.forEach(([u, v], i) => i ? g.lineTo(X(u), Y(v)) : g.moveTo(X(u), Y(v))); g.closePath(); g.fillStyle = '#000'; g.fill(); g.globalCompositeOperation = 'source-over'; }
+    }
+    g.fillStyle = '#b2322e'; for (const n of ps.notches) { const [u, v] = uvOf(n); g.beginPath(); g.moveTo(X(u) - 7, Y(v) - 10); g.lineTo(X(u) + 7, Y(v) - 10); g.lineTo(X(u), Y(v) + 2); g.closePath(); g.fill(); }
     S.tex.needsUpdate = true;
   }
-  function addPin(v, q) {
-    const sim = S.G.sim;
-    const rec = { v, w: sim.w[v], pos: q ? [q[0], q[1], q[2]] : [sim.pos[v * 3], sim.pos[v * 3 + 1], sim.pos[v * 3 + 2]] };
-    // 一根针固定一小片（半径 1 格），这样不会被拉成尖角
-    const I = S.I, near = [];
-    for (let k = 0; k < I.nV; k++) if (Math.hypot(I.xy[k * 2] - I.xy[v * 2], I.xy[k * 2 + 1] - I.xy[v * 2 + 1]) < SPACING * 0.75) near.push(k);
-    const P0 = sim.pos;
-    rec.verts = near.map(k => ({ k, w: sim.w[k], off: [P0[k * 3] - P0[v * 3], P0[k * 3 + 1] - P0[v * 3 + 1], P0[k * 3 + 2] - P0[v * 3 + 2]] }));
-    for (const n of rec.verts) { sim.w[n.k] = 0; }
-    const g = q && q[3];
-    const head = new THREE.Mesh(pinGeo, pinMat), shaft = new THREE.Mesh(shaftGeo, shaftMat);
-    const grp = new THREE.Group(); grp.add(head, shaft); head.position.y = 1.3;
-    grp.position.set(...rec.pos);
-    const nrm = new THREE.Vector3(...(g || [0, 0, 1])).normalize();
-    grp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nrm.clone().add(new THREE.Vector3(0, 0.6, 0)).normalize());
+  function addPin(v, q, verts, quiet) {
+    const sim = S.G.sim, I = S.I;
+    const rec = { v, pos: q ? [q[0], q[1], q[2]] : [sim.pos[v * 3], sim.pos[v * 3 + 1], sim.pos[v * 3 + 2]] };
+    if (verts) rec.verts = verts.map(n => ({ k: n.k, off: n.off }));
+    else {
+      const P0 = sim.pos, near = [];
+      for (let k = 0; k < I.nV; k++) if (Math.hypot(I.xy[k * 2] - I.xy[v * 2], I.xy[k * 2 + 1] - I.xy[v * 2 + 1]) < SPACING * 0.75) near.push(k);
+      rec.verts = near.map(k => ({ k, off: [P0[k * 3] - P0[v * 3], P0[k * 3 + 1] - P0[v * 3 + 1], P0[k * 3 + 2] - P0[v * 3 + 2]] }));
+    }
+    for (const n of rec.verts) sim.w[n.k] = 0;
+    const grp = new THREE.Group(), head = new THREE.Mesh(pinGeo, pinMat), shaft = new THREE.Mesh(shaftGeo, shaftMat);
+    head.position.y = 1.3; grp.add(head, shaft); grp.position.set(...rec.pos);
+    const nrm = q && q[3] ? new THREE.Vector3(...q[3]) : new THREE.Vector3(...fm.grad(rec.pos[0], rec.pos[1], rec.pos[2]));
+    grp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nrm.normalize().add(new THREE.Vector3(0, 0.6, 0)).normalize());
     pinGroup.add(grp); rec.obj = grp;
-    S.pins.set(v, rec); S.history.push({ t: 'pin', v });
-    holdPins(); sim.wake(); sfx.pin();
+    S.pins.set(v, rec);
+    if (!quiet) { S.history.push({ t: 'pin', v }); sfx.pin(); }
+    holdPins(); sim.wake();
   }
-  function removePin(v) {
-    const rec = S.pins.get(v); if (!rec) return;
-    for (const n of rec.verts) S.G.sim.w[n.k] = 1;
-    pinGroup.remove(rec.obj); S.pins.delete(v); S.G.sim.wake();
-  }
+  function removePin(v) { const rec = S.pins.get(v); if (!rec) return; for (const n of rec.verts) S.G.sim.w[n.k] = 1; pinGroup.remove(rec.obj); S.pins.delete(v); S.G.sim.wake(); }
   function holdPins() {
     const p = S.G.sim.pos, q = S.G.sim.prev;
     for (const r of S.pins.values()) for (const n of r.verts) { const j = n.k * 3; p[j] = q[j] = r.pos[0] + n.off[0] * 0.85; p[j + 1] = q[j + 1] = r.pos[1] + n.off[1] * 0.85; p[j + 2] = q[j + 2] = r.pos[2] + n.off[2] * 0.85; }
   }
-  /** 捏省：A、B 两点别在一起，省尖 P 固定；两条省边缝合 */
-  function addDart(A, B, P) {
-    const I = S.I, sim = S.G.sim;
+  /** 省道、褶裥、抽褶 → 缝合约束 */
+  function rebuildSew() {
+    const I = S.I, ps = S.ps, pairs = [], rest = [];
+    const legs = (A, P, B, Q) => { const n = Math.max(3, Math.ceil(Math.hypot(A[0] - P[0], A[1] - P[1]) / SPACING)); for (let k = 0; k < n; k++) { const t = k / n; const a = nearV(A[0] + (P[0] - A[0]) * t, A[1] + (P[1] - A[1]) * t), b = nearV(B[0] + (Q[0] - B[0]) * t, B[1] + (Q[1] - B[1]) * t); if (a !== b && a >= 0 && b >= 0) { pairs.push(a, b); rest.push(0); } } };
+    for (const d of ps.darts) legs(d.A, d.P, d.B, d.P);
+    for (const d of ps.pleats) { const m = [(d.A[0] + d.B[0]) / 2, (d.A[1] + d.B[1]) / 2], o = [d.P[0] - m[0], d.P[1] - m[1]]; legs(d.A, [d.A[0] + o[0], d.A[1] + o[1]], d.B, [d.B[0] + o[0], d.B[1] + o[1]]); }
+    for (const q of ps.gathers) { const n = Math.max(3, Math.ceil(Math.hypot(q.B[0] - q.A[0], q.B[1] - q.A[1]) / SPACING)); let prev = -1; for (let k = 0; k <= n; k++) { const t = k / n, v = nearV(q.A[0] + (q.B[0] - q.A[0]) * t, q.A[1] + (q.B[1] - q.A[1]) * t); if (prev >= 0 && v !== prev) { pairs.push(prev, v); rest.push(Math.hypot(I.xy[prev * 2] - I.xy[v * 2], I.xy[prev * 2 + 1] - I.xy[v * 2 + 1]) * q.ratio); } prev = v; } }
+    S.G.sim.setSew(Uint32Array.from(pairs), Float32Array.from(rest)); S.G.sim.wake();
+  }
+  /** 捏省 / 褶裥：两点别在一起 */
+  function addFold(kind, A, B, P) {
     const ua = uvOf(A), ub = uvOf(B), up = uvOf(P);
-    S.darts.push({ A: ua, B: ub, P: up });
-    const near = (x, y) => { let bi = 0, bd = 1e9; for (let v = 0; v < I.nV; v++) { const d = Math.hypot(I.xy[v * 2] - x, I.xy[v * 2 + 1] - y); if (d < bd) { bd = d; bi = v; } } return bi; };
-    const pairs = [], rest = [];
-    const n = Math.max(3, Math.ceil(Math.hypot(ua[0] - up[0], ua[1] - up[1]) / SPACING));
-    for (let k = 0; k < n; k++) { const t = k / n; const a = near(ua[0] + (up[0] - ua[0]) * t, ua[1] + (up[1] - ua[1]) * t), b = near(ub[0] + (up[0] - ub[0]) * t, ub[1] + (up[1] - ub[1]) * t); if (a !== b) { pairs.push(a, b); rest.push(0); } }
-    const old = sim.sew;
-    sim.setSew(Uint32Array.from([...old.i, ...pairs]), Float32Array.from([...old.r, ...rest]));
-    // 把两点拉到一起：中点贴到人台表面
+    (kind === 'dart' ? S.ps.darts : S.ps.pleats).push({ A: ua, B: ub, P: up });
     const pa = posOf(A), pb = posOf(B), mid = [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2];
     const q = surfaceAt(mid[0], mid[1], mid[2], 0.7);
-    addPin(near(ua[0], ua[1]), q); addPin(near(ub[0], ub[1]), [q[0] + 0.01, q[1], q[2], q[3]]);
-    S.history.push({ t: 'dart' });
-    paintTex(); sim.wake();
+    addPin(nearV(ua[0], ua[1]), q); addPin(nearV(ub[0], ub[1]), [q[0] + 0.01, q[1], q[2], q[3]]);
+    S.history.push({ t: kind });
+    rebuildSew(); paintTex(); renderSide(); saveSoon();
   }
+  function addGather(A, B) { S.ps.gathers.push({ A: uvOf(A), B: uvOf(B), ratio: S.gatherRatio }); S.history.push({ t: 'gather' }); rebuildSew(); paintTex(); renderSide(); saveSoon(); }
 
   // ---------- 交互 ----------
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tri = new THREE.Triangle(), bc = new THREE.Vector3();
   const el = renderer.domElement;
+  const setRay = e => { const r = el.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); };
+  const inPoly = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
   const pick = e => {
-    if (!S.mesh) return null;
-    const r = el.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-    ray.setFromCamera(ndc, camera);
+    if (!S.mesh) return null; setRay(e);
     const hit = ray.intersectObject(S.mesh, false)[0]; if (!hit || !hit.face) return null;
     const P = S.mesh.geometry.attributes.position, A = new THREE.Vector3().fromBufferAttribute(P, hit.face.a), B = new THREE.Vector3().fromBufferAttribute(P, hit.face.b), C = new THREE.Vector3().fromBufferAttribute(P, hit.face.c);
     tri.set(A, B, C); tri.getBarycoord(hit.point, bc);
-    // 剪掉的部分不能点
     const c = { tri: [hit.face.a, hit.face.b, hit.face.c], w: [bc.x, bc.y, bc.z], point: hit.point };
-    if (S.trimmed) { const [u, v] = uvOf(c); if (!inPoly(u, v, S.chalk.map(uvOf))) return null; }
+    if (S.trimmed) { const [u, v] = uvOf(c); if (!inPoly(u, v, S.ps.chalk.map(uvOf))) return null; }
     return c;
   };
-  const inPoly = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  const pickForm = e => { setRay(e); const h = ray.intersectObject(formMesh, false)[0]; return h ? h.point : null; };
   const nearestV = c => { let bi = c.tri[0], bw = -1; c.tri.forEach((v, k) => { if (c.w[k] > bw) { bw = c.w[k]; bi = v; } }); return bi; };
   let drag = null, smoothing = null;
   el.addEventListener('pointerdown', e => {
     if (e.button !== 0 && e.pointerType !== 'touch') return;
-    if (S.step !== 1 && S.step !== 2) return;
+    if (S.screen !== 'drape' || !S.G) return;
+    const tool = S.tool;
+    if (tool === 'tape' || tool === 'measure') {
+      const c = pick(e), fp = pickForm(e);
+      const p = c ? c.point : fp; if (!p) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      if (tool === 'tape') { if (!fp) return; const q = surfaceAt(fp.x, fp.y, fp.z, 0.05); S.tapeDraft.push([q[0], q[1], q[2]]); drawUserTapes(); renderSide(); sfx.tap(); }
+      else { S.measure.push({ p: [p.x, p.y, p.z], uv: c ? uvOf(c) : null }); if (S.measure.length > 2) S.measure = S.measure.slice(-1); drawMeasure(); sfx.tap(); }
+      return;
+    }
     const c = pick(e); if (!c) return;
     e.stopImmediatePropagation(); e.preventDefault();
-    const tool = S.tool, sim = S.G.sim;
+    const sim = S.G.sim;
     if (tool === 'drag') {
       const P = sim.pos, cp = c.point, R = 3.4, grabbed = [];
       for (let v = 0; v < sim.n; v++) { if (sim.w[v] === 0) continue; const dx = P[v * 3] - cp.x, dy = P[v * 3 + 1] - cp.y, dz = P[v * 3 + 2] - cp.z; if (dx * dx + dy * dy + dz * dz < R * R) grabbed.push({ v, ox: dx, oy: dy, oz: dz }); }
@@ -258,27 +337,33 @@ export function openDrape(X) {
       drag = { grabbed, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, cp) };
       controls.enabled = false; el.setPointerCapture(e.pointerId); sim.wake();
     } else if (tool === 'pin') {
-      const v = nearestV(c);
-      for (const [pv, r] of S.pins) if (Math.hypot(r.pos[0] - c.point.x, r.pos[1] - c.point.y, r.pos[2] - c.point.z) < 1.6) { removePin(pv); sfx.tap(); return; }
+      for (const [pv, r] of S.pins) if (Math.hypot(r.pos[0] - c.point.x, r.pos[1] - c.point.y, r.pos[2] - c.point.z) < 1.6) { removePin(pv); sfx.tap(); renderSide(); saveSoon(); return; }
       const p = c.point, d = fm.sdf(p.x, p.y, p.z);
-      addPin(v, d < 3.5 ? surfaceAt(p.x, p.y, p.z, 0.6) : null);
+      addPin(nearestV(c), d < 3.5 ? surfaceAt(p.x, p.y, p.z, 0.6) : null); renderSide(); saveSoon();
     } else if (tool === 'smooth') {
-      smoothing = { last: c.point.clone() }; controls.enabled = false; el.setPointerCapture(e.pointerId); smoothAt(c.point);
-    } else if (tool === 'dart') {
-      if (!S.pend) { S.pend = [c]; setHint('捏省：再点省道的另一边（要捏掉的量就是两点之间的距离）'); }
-      else if (S.pend.length === 1) { S.pend.push(c); setHint('捏省：最后点一下省尖（一般在胸点或臀部最高处下方 2–3 cm）'); }
-      else { addDart(S.pend[0], S.pend[1], c); S.pend = null; setHint('省道别好了。可以继续捏下一个，或换别的工具。'); }
+      smoothing = true; controls.enabled = false; el.setPointerCapture(e.pointerId); smoothAt(c.point);
+    } else if (tool === 'dart' || tool === 'pleat') {
+      const zh = tool === 'dart' ? '捏省' : '褶裥';
+      if (!S.pend) { S.pend = [c]; setHint(`${zh}：再点另一边（${tool === 'dart' ? '要捏掉的量' : '褶的宽度'}就是两点之间的距离）`); }
+      else if (S.pend.length === 1) { S.pend.push(c); setHint(tool === 'dart' ? '捏省：最后点一下省尖（一般在胸点或臀部最高处下方 2–3 cm）' : '褶裥：最后点一下压线的止点（褶要缝多长）'); }
+      else { addFold(tool, S.pend[0], S.pend[1], c); S.pend = null; setHint(`${zh}别好了。可以继续，或换别的工具。`); }
+      sfx.tap();
+    } else if (tool === 'gather') {
+      if (!S.pend) { S.pend = [c]; setHint('抽褶：再点这段抽褶的另一端'); }
+      else { addGather(S.pend[0], c); S.pend = null; setHint(`抽褶好了（收到原来的 ${Math.round(S.gatherRatio * 100)}%）。`); }
       sfx.tap();
     } else if (tool === 'chalk') {
-      if (S.closed) return;
+      if (S.ps.closed) return;
       let cc = c;
-      if (S.snap) { // 吸附到标记带
+      if (S.snap) {
         const p = c.point; let bt = null, bd = 2.2;
         for (const t of tapePts) { const d = Math.hypot(t[0] - p.x, t[1] - p.y, t[2] - p.z); if (d < bd) { bd = d; bt = t; } }
-        if (bt) { const sp = S.G.sim.pos; let bv = -1, bvd = 1e9; for (let v = 0; v < S.I.nV; v++) { const d = Math.hypot(sp[v * 3] - bt[0], sp[v * 3 + 1] - bt[1], sp[v * 3 + 2] - bt[2]); if (d < bvd) { bvd = d; bv = v; } } if (bv >= 0 && bvd < 3) cc = { tri: [bv, bv, bv], w: [1, 0, 0] }; }
+        if (bt) { const sp = sim.pos; let bv = -1, bvd = 1e9; for (let v = 0; v < S.I.nV; v++) { const d = Math.hypot(sp[v * 3] - bt[0], sp[v * 3 + 1] - bt[1], sp[v * 3 + 2] - bt[2]); if (d < bvd) { bvd = d; bv = v; } } if (bv >= 0 && bvd < 3) { cc = { tri: [bv, bv, bv], w: [1, 0, 0] }; S.snapped++; } }
       }
-      if (S.chalk.length >= 3) { const a = uvOf(S.chalk[0]), b = uvOf(cc); if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 2.2) { S.closed = true; S.history.push({ t: 'close' }); paintTex(); renderSide(); sfx.snip(1); return; } }
-      S.chalk.push({ tri: cc.tri, w: cc.w }); S.history.push({ t: 'chalk' }); paintTex(); renderSide(); sfx.tap();
+      if (S.ps.chalk.length >= 3) { const a = uvOf(S.ps.chalk[0]), b = uvOf(cc); if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 2.2) { S.ps.closed = true; S.history.push({ t: 'close' }); paintTex(); renderSide(); sfx.snip(1); saveSoon(); return; } }
+      S.ps.chalk.push({ tri: cc.tri, w: cc.w }); S.history.push({ t: 'chalk' }); paintTex(); renderSide(); sfx.tap(); saveSoon();
+    } else if (tool === 'notch') {
+      S.ps.notches.push({ tri: c.tri, w: c.w }); S.history.push({ t: 'notch' }); paintTex(); renderSide(); sfx.snip(1); saveSoon();
     }
   }, { capture: true });
   const smoothAt = p => {
@@ -294,8 +379,7 @@ export function openDrape(X) {
   };
   el.addEventListener('pointermove', e => {
     if (!drag && !smoothing) return;
-    const r = el.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-    ray.setFromCamera(ndc, camera);
+    setRay(e);
     if (drag) {
       const hp = new THREE.Vector3(); if (!ray.ray.intersectPlane(drag.plane, hp)) return;
       const sim = S.G.sim, P = sim.pos, Q = sim.prev;
@@ -304,155 +388,366 @@ export function openDrape(X) {
     } else if (smoothing) { const hit = ray.intersectObject(S.mesh, false)[0]; if (hit) smoothAt(hit.point); }
   });
   const up = () => {
-    if (drag) { const sim = S.G.sim; for (const g of drag.grabbed) sim.w[g.v] = 1; holdPins(); drag = null; sim.wake(); }
-    if (smoothing) smoothing = null;
+    if (drag) { const sim = S.G.sim; for (const g of drag.grabbed) sim.w[g.v] = 1; holdPins(); drag = null; sim.wake(); saveSoon(); }
+    if (smoothing) { smoothing = null; saveSoon(); }
     controls.enabled = true;
   };
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
 
+  function drawMeasure() {
+    fxGroup.clear();
+    const m = S.measure; if (!m.length) return;
+    const mat = new THREE.MeshBasicMaterial({ color: '#2f5d8a' });
+    for (const q of m) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), mat); s.position.set(...q.p); fxGroup.add(s); }
+    if (m.length === 2) {
+      const geo = new THREE.BufferGeometry().setFromPoints(m.map(q => new THREE.Vector3(...q.p)));
+      fxGroup.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: '#2f5d8a' })));
+      const d3 = Math.hypot(m[0].p[0] - m[1].p[0], m[0].p[1] - m[1].p[1], m[0].p[2] - m[1].p[2]);
+      const flat = m[0].uv && m[1].uv ? Math.hypot(m[0].uv[0] - m[1].uv[0], m[0].uv[1] - m[1].uv[1]) : null;
+      setHint(`软尺：直线距离 <b>${d3.toFixed(1)} cm</b>${flat !== null ? ` · 布上（展平后）<b>${flat.toFixed(1)} cm</b>` : ''}`);
+    } else setHint('软尺：再点第二个点');
+  }
+
   function undo() {
     const h = S.history.pop(); if (!h) return;
+    const ps = S.ps;
     if (h.t === 'pin') removePin(h.v);
-    else if (h.t === 'chalk') S.chalk.pop();
-    else if (h.t === 'close') { S.closed = false; S.trimmed = false; }
-    else if (h.t === 'dart') { S.darts.pop(); const a = S.history.pop(), b = S.history.pop(); [a, b].forEach(x => x && x.t === 'pin' && removePin(x.v)); }
-    paintTex(); renderSide();
+    else if (h.t === 'chalk') ps.chalk.pop();
+    else if (h.t === 'close') { ps.closed = false; S.trimmed = false; }
+    else if (h.t === 'notch') ps.notches.pop();
+    else if (h.t === 'gather') { ps.gathers.pop(); rebuildSew(); }
+    else if (h.t === 'dart' || h.t === 'pleat') { (h.t === 'dart' ? ps.darts : ps.pleats).pop(); for (let k = 0; k < 2; k++) { const x = S.history.pop(); if (x && x.t === 'pin') removePin(x.v); } rebuildSew(); }
+    paintTex(); renderSide(); saveSoon();
   }
 
   // ---------- 取下 → 展平 ----------
   function takeOff() {
-    if (!S.closed) return;
-    const poly = S.chalk.map(uvOf);
-    const P = S.panel;
-    const res = truePattern(poly, S.darts, { fold: P.fold, smooth: 2 });
-    // 每个点、每条边（每 1 cm 一个采样）在人台上的位置（用于自动找缝合线）
+    const ps = S.ps; if (!ps.closed) return;
+    const P = S.panel, poly = ps.chalk.map(uvOf);
+    const res = truePattern(poly, ps.darts, { fold: P.fold, smooth: 2, notches: ps.notches.map(uvOf), gathers: ps.gathers, pleats: ps.pleats });
     const meshL = { xy: S.I.xy, tris: S.I.mesh.tris }, sp = S.G.sim.pos;
-    const at = (x, y) => { const m = x < 0 && P.fold; const L = locate(meshL, m ? -x : x, y); if (!L) return null; const o = [0, 0, 0]; for (const [vv, ww] of [[L.a, L.u], [L.b, L.v], [L.c, L.w]]) for (let d = 0; d < 3; d++) o[d] += sp[vv * 3 + d] * ww; if (m) o[0] = -o[0]; return o; };
+    const at = (x, y) => { const m = x < 0 && P.fold; const L = locate(meshL, m ? -x : x, y); if (!L) return null; const o = [0, 0, 0]; for (const [vv, ww] of [[L.a, L.u], [L.b, L.v], [L.c, L.w]]) for (let d = 0; d < 3; d++) o[d] += sp[vv * 3 + d] * ww; if (m) o[0] = -o[0];
+      // 投到人台表面再记：两块布浮起的高度不同，也能按人台上的位置对上
+      const q = surfaceAt(o[0], o[1], o[2], 0); return [q[0], q[1], q[2]]; };
     const p3 = res.pts.map(p => at(p.x, p.y));
     const e3 = res.pts.map((p, i) => { const q = res.pts[(i + 1) % res.pts.length], n = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y))); const a = []; for (let k = 0; k <= n; k++) { const r = at(p.x + (q.x - p.x) * k / n, p.y + (q.y - p.y) * k / n); if (r) a.push(r); } return a; });
-    S.flat = { ...res, p3, e3, name: P.zh, fold: P.fold };
-    S.trimmed = true; paintTex();
-    setStep(3); renderSide(); sfx.snip(3);
+    S.flat = { ...res, p3, e3, name: P.zh, fold: P.fold, bias: !!ps.bias };
+    S.trimmed = true; paintTex(); S.taken = true;
+    S.screen = 'flat'; setStep(3); renderSide(); sfx.snip(3);
   }
   function keepPiece() {
-    const P = S.panel, F = S.flat; if (!F) return;
-    S.done[P.id] = { spec: P, pts: F.pts, darts: F.darts, p3: F.p3, e3: F.e3, name: F.name, fold: F.fold, img: renderer.domElement.toDataURL('image/jpeg', 0.8) };
-    disposeMuslin(); S.panel = null; S.flat = null; setStep(0); renderSide(); sfx.thunk();
+    const P = S.panel, F = S.flat, ps = S.ps; if (!F) return;
+    const done = { pts: F.pts, darts: F.darts, notches: F.notches, gathers: F.gathers, p3: F.p3, e3: F.e3, name: F.name, fold: F.fold, bias: F.bias, single: !!P.single, zone: P.zone, side: P.side, img: thumb(), date: Date.now() };
+    ps.done = done; ps.versions = [...(ps.versions || []), done].slice(-12);
+    serializePanel(); saveSoon(true);
+    disposeMuslin(); S.panel = null; S.ps = null; S.flat = null; S.trimmed = false; S.screen = 'panels'; renderSide(); sfx.thunk();
+    lessonTick(true);
+  }
+  /** 用取下的纸样再披一次（检查，或者在 2D 改过之后穿回人台） */
+  function redrapeFromDone(pid) {
+    const ps = S.proj.panels[pid]; if (!ps || !ps.done) return;
+    const P = panelSpec(pid, lm, M, M.H);
+    let pts = ps.done.pts.map(p => [p.x, p.y]);
+    if (P.fold) { // 对折的整片：只披右半边，留 4 cm 过中线
+      const clip = [], lim = -4;
+      for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length], ina = a[0] >= lim, inb = b[0] >= lim; if (ina) clip.push(a); if (ina !== inb) { const t = (lim - a[0]) / (b[0] - a[0]); clip.push([lim, a[1] + (b[1] - a[1]) * t]); } }
+      pts = clip;
+    }
+    let cx = 0, cy = 0; pts.forEach(p => { cx += p[0]; cy += p[1]; }); cx /= pts.length; cy /= pts.length;
+    const grow = pts.map(([x, y]) => { const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1; return { x: x + dx / d * 3, y: y + dy / d * 3 }; });
+    const chalk = P.fold ? pts.map(p => [Math.max(0, p[0]), p[1]]) : pts;
+    Object.assign(ps, { shape: grow, pos: null, pins: [], darts: [], pleats: [], gathers: [], notches: [], chalk: [], closed: false, started: false, chalkFromShape: chalk });
+    loadPanel(pid);
+  }
+  /** 把工作室里改过的纸样同步回来（在 2D 编辑器里修过版之后） */
+  function syncFromStudio() {
+    const map = S.proj.pieceMap || {}, studio = (X.studioPieces && X.studioPieces()) || [];
+    let n = 0;
+    for (const [pid, pieceId] of Object.entries(map)) {
+      const pc = studio.find(p => p.id === pieceId), ps = S.proj.panels[pid]; if (!pc || !ps || !ps.done) continue;
+      const old = ps.done, idx = id => pc.pts.findIndex(q => q.id === id);
+      const pts = pc.pts.map(q => ({ x: q.x, y: q.y }));
+      const nearOld = p => { let bi = 0, bd = 1e9; old.pts.forEach((q, i) => { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; bi = i; } }); return bi; };
+      const p3 = pts.map(p => old.p3[nearOld(p)]);
+      const e3 = pts.map((p, i) => { const a = p3[i], b = p3[(i + 1) % pts.length]; if (!a || !b) return []; const q = pts[(i + 1) % pts.length], k = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y))); const o = []; for (let j = 0; j <= k; j++) o.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k, a[2] + (b[2] - a[2]) * j / k]); return o; });
+      ps.done = { ...old, pts, p3, e3, darts: (pc.darts || []).map(d => [idx(d.a), idx(d.apex), idx(d.b)]).filter(t => t.every(i => i >= 0)), notches: (pc.notches || []).map(idx).filter(i => i >= 0), gathers: (pc.gathers || []).map(g => [idx(g.from), idx(g.to), g.ratio]).filter(t => t[0] >= 0 && t[1] >= 0), synced: Date.now(), date: Date.now() };
+      ps.versions = [...(ps.versions || []), ps.done].slice(-12); n++;
+    }
+    saveSoon(true); renderSide();
+    X.toast && X.toast(n ? `已同步 ${n} 片在工作室里改过的纸样。点「用纸样再披」可以穿回人台检查。` : '工作室里没有这个项目的纸样（先从纸样仓库打开它，再回来同步）');
+    return n;
   }
 
-  /** 把收下的布块做成纸样 + 自动找缝合线，存进仓库 */
+  /** 收下的布块 → 纸样 + 自动缝合线 → 纸样仓库 */
   async function save(open) {
-    const list = Object.values(S.done); if (!list.length) return;
-    const pieces = list.map(d => {
-      const pts = d.pts.map(p => ({ id: uid('p'), x: +p.x.toFixed(2), y: +p.y.toFixed(2) }));
+    const proj = S.proj, list = panelIds().map(pid => [pid, proj.panels[pid]]).filter(([, ps]) => ps && ps.done);
+    if (!list.length) return null;
+    proj.pieceMap = proj.pieceMap || {};
+    const pieces = list.map(([pid, ps]) => {
+      const d = ps.done, spec = panelSpec(pid, lm, M, M.H);
+      const pts = d.pts.map((p, i) => ({ id: uid('p'), x: +p.x.toFixed(2), y: +p.y.toFixed(2), ...((d.notches || []).includes(i) ? { name: '剪口' } : {}) }));
       const darts = (d.darts || []).map(k => ({ a: pts[k[0]].id, apex: pts[k[1]].id, b: pts[k[2]].id }));
-      return { id: uid('dr'), zh: '立裁' + d.name, en: 'Draped ' + d.spec.id, pts, darts, tags: [], pair: !d.fold, symmetric: !!d.fold, zone: { type: 'body', angle: d.spec.side === 'back' ? 180 : 0 }, grain: 0, layer: 0, layout: { x: 0, y: 0 }, dy: 0, fabric: null, _p3: d.p3, _e3: d.e3, _fold: d.fold };
+      const id = proj.pieceMap[pid] || uid('dr'); proj.pieceMap[pid] = id;
+      const zt = d.zone || spec.zone;
+      return { id, zh: '立裁' + d.name, en: 'Draped ' + pid, pts, darts, tags: [], pair: !d.fold && !d.single, symmetric: !!d.fold, single: !!d.single,
+        zone: { type: zt, angle: zt === 'body' && (d.side || spec.side) === 'back' ? 180 : 0 }, grain: d.bias ? 45 : 0, layer: 0, layout: { x: 0, y: 0 }, dy: 0, fabric: null,
+        notches: (d.notches || []).map(i => pts[i].id), gathers: (d.gathers || []).map(([a, b, r]) => ({ from: pts[a].id, to: pts[b].id, ratio: r })),
+        _p3: d.p3, _e3: d.e3, _fold: d.fold };
     });
-    const seams = detectSeams(pieces, lm);
+    const seams = detectSeams(pieces, lm, 3.0, y => { const s = body.torsoAt(Math.min(body.y1 - 0.5, Math.max(body.y0 + 1, y))); return s ? s.rx : 15; });
     pieces.forEach(p => { delete p._p3; delete p._e3; delete p._fold; });
     try { autoLayout(pieces, lm); } catch (e) { let x = 0; for (const p of pieces) { p.layout = { x, y: 0 }; x += 60; } }
-    const plan = PLANS[S.plan];
+    const plan = planOf();
     const doc = JSON.parse(projectJSON());
-    Object.assign(doc, { pieces, seams, trims: [], garmentId: plan.garment, params: {}, edgeTrims: { lace: false, cuffLace: false, pearls: false, belt: false }, M, sizeId: state.sizeId, gender, fabric: { ...state.fabric, image: null } });
-    const rec = { id: 'v' + Date.now().toString(36), date: Date.now(), name: `立裁${plan.zh} · ${list.map(d => d.name).join('、')}`, doc: JSON.stringify(doc), img: list[0].img, edited: true, draped: true,
-      garmentId: plan.garment, gender, sizeId: state.sizeId, system: state.system, fabricId: state.fabric.id };
+    Object.assign(doc, { pieces, seams, trims: [], garmentId: plan.garment, params: {}, edgeTrims: { lace: false, cuffLace: false, pearls: false, belt: false }, M, sizeId: proj.sizeId, gender, fabric: { ...state.fabric, image: null } });
+    const rec = { id: 'v' + Date.now().toString(36), date: Date.now(), name: `${proj.name} · ${list.map(([, ps]) => ps.done.name).join('、')}`, doc: JSON.stringify(doc), img: list[0][1].done.img, edited: true, draped: true, drapeId: proj.id,
+      garmentId: plan.garment, gender, sizeId: proj.sizeId, system: state.system, fabricId: state.fabric.id };
+    // 已经存过：每次问覆盖还是另存
+    if (proj.vaultId) {
+      const choice = opts.saveChoice || await new Promise(res => {
+        const b = X.dlg(`<h2>存回纸样仓库</h2><p>这个立裁项目之前存过一份纸样。这次要怎么存？</p>
+          <div class="vchoice"><button class="pri" id="dvOver"><b>覆盖原来那份</b><small>仓库里那份纸样换成现在的</small></button><button id="dvNew"><b>另存成新版本</b><small>原来那份保留，再存一份新的</small></button></div>
+          <div class="actions"><button id="dvCancel">取消</button></div>`, false);
+        b.querySelector('#dvOver').onclick = () => { X.closeDlg(); res('over'); }; b.querySelector('#dvNew').onclick = () => { X.closeDlg(); res('new'); }; b.querySelector('#dvCancel').onclick = () => { X.closeDlg(); res(null); };
+      });
+      if (!choice) return null;
+      if (choice === 'over') rec.id = proj.vaultId; else rec.name += ' · 新版本';
+    }
     await X.putVault(rec);
+    proj.vaultId = rec.id; await putProject(proj);
     X.toast(`已存进纸样仓库：${rec.name}（自动配了 ${seams.length} 条缝合线）`);
-    if (open) { close(); X.vaultLoad(rec, null); }
+    if (open) { await close(); X.vaultLoad(rec, null); }
     else renderSide();
     return { rec, seams };
   }
 
+  // ---------- 立裁课程 ----------
+  function lessonMetrics() {
+    const m = { pins: S.pins.size, cfPins: 0, shoulderPins: 0, sidePins: 0, darts: 0, closed: false, taken: false, fitTop: 0, snapped: S.snapped, cowlDrop: 0 };
+    const L = lessonOf();
+    if (!S.G) { const ps = L && S.proj?.panels[L.panel]; m.taken = !!(ps && ps.done); m.closed = m.taken; if (m.taken) { m.pins = 99; m.cfPins = 99; m.shoulderPins = 99; m.sidePins = 99; m.darts = 99; m.fitTop = 1; m.snapped = 99; m.cowlDrop = 99; } return m; }
+    const ps = S.ps, P = S.panel, I = S.I, sim = S.G.sim;
+    m.darts = ps.darts.length + ps.pleats.length; m.closed = ps.closed; m.taken = !!ps.done || S.taken;
+    for (const r of S.pins.values()) {
+      const u = I.xy[r.v * 2]; if (Math.abs(u - (P.anchor || 0)) < 2) m.cfPins++;
+      const [x, y, z] = r.pos;
+      if (y > lm.ySP - 3 && Math.abs(z) < 6 && Math.abs(x) > 4) m.shoulderPins++;
+      const s = y > body.y0 && y < body.y1 ? body.torsoAt(y) : null; if (s && Math.abs(x) > s.rx * 0.8 && Math.abs(z) < 6 && y < lm.yArmpit) m.sidePins++;
+    }
+    const yRef = P.id.startsWith('skirt') ? lm.yHip : lm.yBust; let n = 0, ok = 0;
+    for (let v = 0; v < I.nV; v++) { if (I.xy[v * 2 + 1] < yRef) continue; n++; if (fm.sdf(sim.pos[v * 3], sim.pos[v * 3 + 1], sim.pos[v * 3 + 2]) < 1.3) ok++; }
+    m.fitTop = n ? ok / n : 0;
+    if (P.id === 'cowl') { const v = nearV(0, S.box.v[1] - 1); let top = 0; for (const r of S.pins.values()) top = Math.max(top, r.pos[1]); m.cowlDrop = top - sim.pos[v * 3 + 1]; }
+    return m;
+  }
+  const lessonOf = () => DRAPE_LESSONS.find(l => l.id === S.proj?.lesson);
+  function lessonTick(force) {
+    const L = lessonOf(); if (!L || (S.panel && S.panel.id !== L.panel)) { lessonEl.hidden = true; return; }
+    const m = lessonMetrics(); const st = L.steps.map(([, zh, f]) => ({ zh, ok: !!f(m) }));
+    lessonEl.hidden = false;
+    const cur = st.findIndex(s => !s.ok), nOk = st.filter(s => s.ok).length;
+    lessonEl.innerHTML = `<b>立裁课 · ${esc(L.zh)}</b> <span class="dwlcnt">${nOk}/${st.length} ▾</span><ul class="chk">${st.map((s, i) => `<li class="${s.ok ? 'ok' : ''}${i === cur ? ' cur' : ''}">${esc(s.zh)}</li>`).join('')}</ul>`;
+    if (st.every(s => s.ok) && !S.proj.lessonDone) { S.proj.lessonDone = true; saveSoon(); sfx.thunk(); X.toast && X.toast(`立裁课「${L.zh}」完成！作品已经是一个立裁项目，可以继续做成衣服。`); X.onLessonDone && X.onLessonDone(L.id); }
+  }
+
   // ---------- 侧栏 ----------
   function renderSide() {
-    const plan = PLANS[S.plan];
-    if (S.step === 0 || !S.panel) {
-      setStep(0);
-      setHint('');
-      side.innerHTML = `<h3>做什么</h3><div class="seg dwplan">${Object.entries(PLANS).map(([k, p]) => `<button data-plan="${k}" class="${S.plan === k ? 'on' : ''}">${p.zh}</button>`).join('')}</div>
-        <p class="note">人台是当前号型 ${esc(state.sizeId)}。只披右半身：前中、后中对着标记带，取下后自动对称或成对。</p>
-        <h3>布块</h3><div class="dwpanels">${plan.panels.map(id => { const P = panelSpec(id, lm, M), d = S.done[id]; return `<button class="dwpanel ${d ? 'done' : ''}" data-panel="${id}">${d ? `<img src="${d.img}" alt="">` : '<span class="ic">▭</span>'}<b>${P.zh}</b><small>${d ? '已取下 · 点一下重新披' : `${Math.round(P.u[1] - P.u[0])} × ${Math.round(P.v[1] - P.v[0])} cm 坯布${P.fold ? ' · 前中对折' : ''}`}</small></button>`; }).join('')}</div>
-        <div class="dwsave"><button id="dwSave" ${Object.keys(S.done).length ? '' : 'disabled'}>存进纸样仓库</button><button id="dwSaveOpen" class="pri" ${Object.keys(S.done).length ? '' : 'disabled'}>存进并打开缝合</button></div>
-        <p class="note">存进去时会按布块在人台上的位置，自动找出肩缝、侧缝、腰缝、后中缝。</p>`;
-      side.querySelectorAll('[data-plan]').forEach(b => b.onclick = () => { S.plan = b.dataset.plan; renderSide(); });
-      side.querySelectorAll('[data-panel]').forEach(b => b.onclick = () => loadPanel(b.dataset.panel));
-      side.querySelector('#dwSave').onclick = () => save(false);
-      side.querySelector('#dwSaveOpen').onclick = () => save(true);
-      return;
-    }
-    if (S.step === 3 && S.flat) {
-      side.innerHTML = `<h3>${esc(S.panel.zh)} · 展平</h3>${flatSVG(S.flat)}
-        <p class="note">已修顺轮廓${S.flat.darts.length ? `、修正了 ${S.flat.darts.length} 个省道（两条省边等长）` : ''}${S.flat.fold ? '，并按前中对折展开成整片' : '，会裁左右两片'}。净样 ${S.flat.w.toFixed(1)} × ${S.flat.h.toFixed(1)} cm，缝份在导出打版图时加。</p>
-        <div class="actions"><button id="dwBack">回去再改</button><button id="dwKeep" class="pri">收下这片</button></div>`;
-      side.querySelector('#dwBack').onclick = () => { S.trimmed = false; S.flat = null; paintTex(); setStep(2); renderSide(); };
-      side.querySelector('#dwKeep').onclick = keepPiece;
-      return;
-    }
-    const T = [['drag', '✋ 拖布', '拖动坯布，把它绕到人台侧面、后面'], ['pin', '📍 别针', '点一下别针，点针头可以拔掉'], ['smooth', '〰 抚平', '在布上来回抹，让坯布贴住人台'], ['dart', '◁ 捏省', '依次点：省道一边、另一边、省尖'], ['chalk', '✎ 划粉', '沿想要的轮廓一点一点点，回到起点就闭合']];
-    side.innerHTML = `<h3>${esc(S.panel.zh)}</h3><p class="note">${esc(S.panel.tip)}</p>
+    root.querySelector('#dwProjName').textContent = S.proj ? '· ' + S.proj.name : '';
+    if (S.screen === 'projects' || !S.proj) return renderProjects();
+    if (S.screen === 'panels' || !S.panel) return renderPanels();
+    if (S.screen === 'flat' && S.flat) return renderFlat();
+    return renderTools();
+  }
+  async function renderProjects() {
+    setStep(-1); setHint(''); lessonEl.hidden = true;
+    const list = await listProjects();
+    side.innerHTML = `<h3>我的立裁项目</h3>
+      <div class="dwnew"><select id="dwPlan">${Object.entries(PLANS).map(([k, p]) => `<option value="${k}">${p.zh}</option>`).join('')}</select><button class="pri" id="dwNewBtn">新建项目</button></div>
+      <p class="note">每一步都会自动保存，关掉再来可以接着做。新项目的人台用工作室当前的号型 ${esc(state.sizeId)}。</p>
+      <div class="dwprojs">${list.map(p => { const pl = PLANS[p.plan] || PLANS.bodice, ids = [...pl.panels, ...(p.addons || [])], done = ids.filter(id => p.panels?.[id]?.done).length; return `<div class="dwpj">${p.thumb ? `<img src="${p.thumb}" alt="">` : '<span class="ic">▭</span>'}<div class="dwpi"><b>${esc(p.name)}</b><small>${esc(pl.zh)} · ${esc(p.sizeId)} · 已取下 ${done}/${ids.length} 片${p.lesson ? ' · 立裁课' : ''}${p.vaultId ? ' · 已存仓库' : ''}</small><small>${when(p.updated)}</small></div>
+        <span class="dwpa"><button class="pri" data-open="${p.id}">继续</button><button data-ren="${p.id}">改名</button><button data-dup="${p.id}">复制</button><button data-exp="${p.id}">导出</button><button data-del="${p.id}" class="del">删除</button></span></div>`; }).join('') || '<p class="note">还没有项目。选一个款式，点「新建项目」开始。</p>'}</div>
+      <div class="dwrow"><button id="dwImport">导入项目文件…</button></div><input type="file" id="dwFile" accept=".json,application/json" hidden>`;
+    side.querySelector('#dwNewBtn').onclick = () => newProject(side.querySelector('#dwPlan').value);
+    side.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openProject(b.dataset.open));
+    side.querySelectorAll('[data-ren]').forEach(b => b.onclick = async () => { const p = await getProject(b.dataset.ren); const n = prompt('新名字', p.name); if (n && n.trim()) { p.name = n.trim(); await putProject(p); renderProjects(); } });
+    side.querySelectorAll('[data-dup]').forEach(b => b.onclick = async () => { const p = JSON.parse(JSON.stringify(await getProject(b.dataset.dup))); p.id = newId(); p.name += '（副本）'; p.vaultId = null; p.pieceMap = null; p.created = Date.now(); await putProject(p); renderProjects(); });
+    side.querySelectorAll('[data-exp]').forEach(b => b.onclick = async () => { const p = await getProject(b.dataset.exp); await X.download(`立裁项目_${p.name}.json`, new Blob([projectFile(p)], { type: 'application/json' }), t => X.toast(t)); });
+    side.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+      if (b.dataset.sure) { await deleteProject(b.dataset.del); renderProjects(); return; }
+      b.dataset.sure = '1'; b.textContent = '确定删除？'; b.classList.add('warn'); setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = '删除'; b.classList.remove('warn'); } }, 3000);
+    });
+    side.querySelector('#dwImport').onclick = () => side.querySelector('#dwFile').click();
+    side.querySelector('#dwFile').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const p = parseProjectFile(await f.text()); await putProject(p); X.toast('项目已导入'); renderProjects(); } catch (err) { X.toast('导入失败：' + err.message); } };
+  }
+  async function newProject(plan, extra = {}) {
+    const n = (await listProjects()).filter(p => p.plan === plan).length + 1;
+    const p = { id: newId(), name: `${PLANS[plan].zh} ${n}`, plan, created: Date.now(), updated: Date.now(), gender: state.gender, M: { ...state.M }, sizeId: state.sizeId, panels: {}, addons: [], tapes: [], ...extra };
+    await putProject(p); await openProject(p.id, true); return p;
+  }
+  async function openProject(id, fresh) {
+    const p = await getProject(id); if (!p) return;
+    S.proj = p; p.panels = p.panels || {}; p.tapes = p.tapes || []; p.addons = p.addons || [];
+    setForm(p.M, p.gender); S.tapeDraft = []; drawUserTapes();
+    const cur = p.current && p.panels[p.current];
+    if (!fresh && cur && cur.started && !cur.done) loadPanel(p.current);
+    else { S.screen = 'panels'; renderSide(); }
+    lessonTick(true);
+  }
+  function renderPanels() {
+    setStep(0); lessonTick(true);
+    const p = S.proj, plan = planOf(), ids = panelIds();
+    const card = id => { const P = panelSpec(id, lm, M, M.H), ps = p.panels[id], d = ps && ps.done;
+      const st = d ? `已取下${ps.versions && ps.versions.length > 1 ? ` · ${ps.versions.length} 个版本` : ''}${d.synced ? ' · 已同步工作室修改' : ''}` : ps && ps.started ? '披到一半，点继续' : `${Math.round(P.u[1] - P.u[0])} × ${Math.round(P.v[1] - P.v[0])} cm 坯布${P.fold ? ' · 对折' : ''}${(ps ? ps.bias : P.bias) ? ' · 斜裁' : ''}`;
+      return `<div class="dwpanel ${d ? 'done' : ''}">${d && d.img ? `<img src="${d.img}" alt="">` : '<span class="ic">▭</span>'}<b>${P.zh}</b><small>${st}</small>
+        <span class="dwpa"><button class="pri" data-panel="${id}">${d ? '重新披' : ps && ps.started ? '继续披' : '开始披'}</button>${d ? `<button data-redrape="${id}">用纸样再披</button><button data-vers="${id}">版本</button>` : ''}${!d && !(ps && ps.started) && P.zone === 'body' ? `<label class="dwbias"><input type="checkbox" data-bias="${id}" ${(ps ? ps.bias : P.bias) ? 'checked' : ''}> 斜裁</label>` : ''}</span></div>`; };
+    const nDone = ids.filter(id => p.panels[id] && p.panels[id].done).length;
+    side.innerHTML = `<div class="dwrow"><button id="dwBackList">← 项目列表</button></div>
+      <h3>${esc(p.name)} <small>${esc(plan.zh)}</small></h3>
+      <div class="dwpanels">${ids.map(card).join('')}</div>
+      <div class="dwrow">${ADDONS.filter(a => !p.addons.includes(a)).map(a => `<button data-add="${a}">＋ ${a === 'sleeve' ? '袖子' : '领子'}</button>`).join('')}${p.addons.map(a => `<button data-rm="${a}" class="del">－ ${a === 'sleeve' ? '袖子' : '领子'}</button>`).join('')}</div>
+      ${p.pieceMap ? `<div class="dwrow"><button id="dwSync" title="在工作室 2D 里改过版之后，把改动拿回来">从工作室同步改过的纸样</button></div>` : ''}
+      <div class="dwsave"><button id="dwSave" ${nDone ? '' : 'disabled'}>存进纸样仓库</button><button id="dwSaveOpen" class="pri" ${nDone ? '' : 'disabled'}>存进并打开缝合</button></div>
+      <p class="note">存进去时会按布块在人台上贴合的位置，自动找出肩缝、侧缝、腰缝、后中缝、袖窿、袖底缝、领口。${p.vaultId ? '这个项目已经存过一份，再存时会问你覆盖还是另存。' : ''}</p>`;
+    side.querySelector('#dwBackList').onclick = () => { S.screen = 'projects'; S.proj = null; renderSide(); };
+    side.querySelectorAll('[data-panel]').forEach(b => b.onclick = () => { const id = b.dataset.panel, ps = p.panels[id]; if (ps && ps.done) Object.assign(ps, { pos: null, pins: [], darts: [], pleats: [], gathers: [], notches: [], chalk: [], closed: false, shape: null, started: false }); loadPanel(id); });
+    side.querySelectorAll('[data-redrape]').forEach(b => b.onclick = () => redrapeFromDone(b.dataset.redrape));
+    side.querySelectorAll('[data-vers]').forEach(b => b.onclick = () => showVersions(b.dataset.vers));
+    side.querySelectorAll('[data-bias]').forEach(b => b.onchange = () => { const id = b.dataset.bias; p.panels[id] = Object.assign(blankPanel(false), p.panels[id] || {}); p.panels[id].bias = b.checked; saveSoon(); });
+    side.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { p.addons.push(b.dataset.add); saveSoon(); renderPanels(); });
+    side.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { p.addons = p.addons.filter(a => a !== b.dataset.rm); saveSoon(); renderPanels(); });
+    const sy = side.querySelector('#dwSync'); if (sy) sy.onclick = syncFromStudio;
+    side.querySelector('#dwSave').onclick = () => save(false);
+    side.querySelector('#dwSaveOpen').onclick = () => save(true);
+  }
+  function showVersions(pid) {
+    const ps = S.proj.panels[pid], vs = (ps.versions || []).slice().reverse();
+    const b = X.dlg(`<h2>${esc(panelSpec(pid, lm, M, M.H).zh)} · 版本</h2><p class="note">每次「收下这片」或从工作室同步都会留一个版本（最多 12 个）。</p>
+      <div class="dwvers">${vs.map((v, i) => `<div class="dwver">${flatSVG(v)}<small>${new Date(v.date).toLocaleString('zh-CN')}${v.synced ? ' · 从工作室同步' : ''}${v === ps.done || v.date === ps.done.date ? ' · <b>当前</b>' : ''}</small>${v === ps.done || v.date === ps.done.date ? '' : `<button data-v="${i}">退回这个版本</button>`}</div>`).join('')}</div>`, true);
+    b.querySelectorAll('[data-v]').forEach(x => x.onclick = () => { ps.done = vs[+x.dataset.v]; saveSoon(true); X.closeDlg(); renderPanels(); X.toast('已退回这个版本'); });
+  }
+  function renderFlat() {
+    const F = S.flat;
+    side.innerHTML = `<h3>${esc(S.panel.zh)} · 展平</h3>${flatSVG(F)}
+      <p class="note">已修顺轮廓${F.darts.length ? `、处理了 ${F.darts.length} 个省道 / 褶裥（两边等长）` : ''}${F.notches.length ? `、${F.notches.length} 个剪口` : ''}${F.gathers.length ? `、${F.gathers.length} 段抽褶` : ''}${F.fold ? '，并对折展开成整片' : S.panel.single ? '' : '，会裁左右两片'}。净样 ${F.w.toFixed(1)} × ${F.h.toFixed(1)} cm，缝份在导出打版图时加。</p>
+      <div class="actions"><button id="dwBack">回去再改</button><button id="dwKeep" class="pri">收下这片</button></div>`;
+    side.querySelector('#dwBack').onclick = () => { S.trimmed = false; S.flat = null; S.taken = false; paintTex(); S.screen = 'drape'; setStep(2); renderSide(); };
+    side.querySelector('#dwKeep').onclick = keepPiece;
+  }
+  function renderTools() {
+    const T = [['drag', '✋ 拖布', '拖动坯布，把它绕到人台侧面、后面'], ['pin', '📍 别针', '点一下别针，点针头可以拔掉'], ['smooth', '〰 抚平', '在布上来回抹，让坯布贴住人台'], ['dart', '◁ 捏省', '依次点：省道一边、另一边、省尖'],
+      ['pleat', '▥ 褶裥', '依次点：褶的一边、另一边、压线止点'], ['gather', '≋ 抽褶', '依次点抽褶的两端，这一段会收拢起皱'], ['chalk', '✎ 划粉', '沿想要的轮廓一点一点点，回到起点就闭合'], ['notch', '▾ 剪口', '在划粉线上点对位记号'],
+      ['tape', '▬ 标记带', '在人台上点出你自己的款式线，划粉可以吸附上去'], ['measure', '📏 软尺', '点两个点，量直线距离和布上的长度']];
+    const ps = S.ps, P = S.panel;
+    if (!T.some(t => t[0] === S.tool)) S.tool = 'drag';
+    side.innerHTML = `<div class="dwrow"><button id="dwList">← 布块</button></div><h3>${esc(P.zh)}${ps.bias ? ' <small>斜裁</small>' : ''}</h3><p class="note">${esc(P.tip)}</p>
       <div class="dwtools">${T.map(([k, zh, t]) => `<button data-tool="${k}" class="${S.tool === k ? 'on' : ''}" title="${t}">${zh}</button>`).join('')}</div>
       <p class="dwtip">${T.find(t => t[0] === S.tool)[2]}</p>
-      ${S.tool === 'chalk' ? `<label class="dwsnap"><input type="checkbox" id="dwSnap" ${S.snap ? 'checked' : ''}> 靠近标记带时吸附过去</label>
-        <p class="note">已点 ${S.chalk.length} 个点${S.closed ? ' · <b>轮廓已闭合</b>' : '（至少 3 个，点回起点闭合）'}</p>` : ''}
-      <div class="dwrow"><button id="dwWrap">重新包到人台上</button><button id="dwUndo" ${S.history.length ? '' : 'disabled'}>撤销</button><button id="dwReset">重新披</button></div>
-      <p class="note">别针 ${S.pins.size} · 省道 ${S.darts.length}</p>
-      <div class="actions"><button id="dwList">返回布块</button><button id="dwTake" class="pri" ${S.closed ? '' : 'disabled'}>✂ 剪下、取下展平</button></div>`;
-    side.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { S.tool = b.dataset.tool; S.pend = null; setHint(''); if (S.tool === 'chalk') setStep(2); else setStep(1); renderSide(); });
-    const sn = side.querySelector('#dwSnap'); if (sn) sn.onchange = e => { S.snap = e.target.checked; };
-    side.querySelector('#dwUndo').onclick = undo;
-    side.querySelector('#dwReset').onclick = () => loadPanel(S.panel.id);
-    side.querySelector('#dwList').onclick = () => { disposeMuslin(); S.panel = null; renderSide(); };
-    side.querySelector('#dwTake').onclick = takeOff;
-    side.querySelector('#dwWrap').onclick = wrap;
+      ${S.tool === 'chalk' ? `<label class="dwsnap"><input type="checkbox" id="dwSnap" ${S.snap ? 'checked' : ''}> 靠近标记带时吸附过去</label><p class="note">已点 ${ps.chalk.length} 个点${ps.closed ? ' · <b>轮廓已闭合</b>' : '（至少 3 个，点回起点闭合）'}</p>${ps.chalk.length ? '<button id="dwClearChalk">清空划粉</button>' : ''}` : ''}
+      ${S.tool === 'gather' ? `<label class="dwsnap">收拢到 <input type="range" id="dwGR" min="0.35" max="0.9" step="0.05" value="${S.gatherRatio}"> <span>${Math.round(S.gatherRatio * 100)}%</span></label>` : ''}
+      ${S.tool === 'tape' ? `<p class="note">已点 ${S.tapeDraft.length} 个点 · 我的标记带 ${S.proj.tapes.length} 条</p><div class="dwrow"><button id="dwTapeDone" ${S.tapeDraft.length >= 2 ? '' : 'disabled'}>完成这条</button><button id="dwTapeClear" ${S.proj.tapes.length || S.tapeDraft.length ? '' : 'disabled'}>清除我的标记带</button></div>` : ''}
+      <div class="dwrow"><button id="dwWrap" ${P.zone === 'body' ? '' : 'disabled'}>重新包到人台上</button><button id="dwUndo" ${S.history.length ? '' : 'disabled'}>撤销</button><button id="dwReset">重新披</button></div>
+      <div class="dwopts"><label><input type="checkbox" id="dwHeat" ${S.heat ? 'checked' : ''}> 松紧颜色</label><label><input type="checkbox" id="dwMirror" ${S.mirror ? 'checked' : ''} ${P.zone === 'body' && !P.single ? '' : 'disabled'}> 镜像预览</label>
+        <label>试披 <select id="dwTry">${TRY_FABRICS.map(([id, zh]) => `<option value="${id}" ${S.tryFab === id ? 'selected' : ''}>${zh}</option>`).join('')}</select></label></div>
+      ${S.heat ? '<p class="note"><span style="color:#c0392b">红</span> = 拉得太紧，<span style="color:#2f5d8a">蓝</span> = 余量太多（还要抚平、捏省）</p>' : ''}
+      <p class="note">别针 ${S.pins.size} · 省 ${ps.darts.length} · 褶 ${ps.pleats.length} · 抽褶 ${ps.gathers.length} · 剪口 ${ps.notches.length}</p>
+      <div class="actions"><button id="dwTake" class="pri" ${ps.closed ? '' : 'disabled'}>✂ 剪下、取下展平</button></div>`;
+    side.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { S.tool = b.dataset.tool; S.pend = null; if (S.tool !== 'measure') { S.measure = []; fxGroup.clear(); } setHint(''); setStep(['chalk', 'notch'].includes(S.tool) ? 2 : 1); renderSide(); });
+    const q = id => side.querySelector(id);
+    if (q('#dwSnap')) q('#dwSnap').onchange = e => { S.snap = e.target.checked; };
+    if (q('#dwClearChalk')) q('#dwClearChalk').onclick = () => { ps.chalk = []; ps.closed = false; S.trimmed = false; paintTex(); renderSide(); saveSoon(); };
+    if (q('#dwGR')) q('#dwGR').oninput = e => { S.gatherRatio = +e.target.value; e.target.nextElementSibling.textContent = Math.round(S.gatherRatio * 100) + '%'; };
+    if (q('#dwTapeDone')) q('#dwTapeDone').onclick = () => { S.proj.tapes.push(S.tapeDraft); S.tapeDraft = []; drawUserTapes(); renderSide(); saveSoon(); };
+    if (q('#dwTapeClear')) q('#dwTapeClear').onclick = () => { S.proj.tapes = []; S.tapeDraft = []; drawUserTapes(); renderSide(); saveSoon(); };
+    q('#dwUndo').onclick = undo;
+    q('#dwReset').onclick = () => { Object.assign(ps, { pos: null, pins: [], darts: [], pleats: [], gathers: [], notches: [], chalk: [], closed: false, started: false }); loadPanel(P.id); };
+    q('#dwList').onclick = () => { saveSoon(true); disposeMuslin(); S.panel = null; S.ps = null; S.screen = 'panels'; renderSide(); };
+    q('#dwTake').onclick = takeOff;
+    q('#dwWrap').onclick = () => { wrap(); saveSoon(); };
+    q('#dwHeat').onchange = e => { S.heat = e.target.checked; if (!S.heat) resetColors(); renderSide(); };
+    q('#dwMirror').onchange = e => { S.mirror = e.target.checked; S.mirrorMesh.visible = S.mirror; };
+    q('#dwTry').onchange = e => { S.tryFab = e.target.value; simParams(); paintTex(); };
+    lessonTick();
   }
-  /** 快速包到人台上：没别针的部分按人台的弧度绕过去（之后还要抚平、别针） */
-  function wrap() {
+  /** 快速包到人台上：没别针的部分按人台的弧度绕过去 */
+  function wrap(fresh) {
     const sim = S.G.sim, I = S.I, back = S.panel.side === 'back';
     for (let v = 0; v < I.nV; v++) {
-      if (sim.w[v] === 0) continue;
+      if (sim.w[v] === 0 && !fresh) continue;
       const x = I.xy[v * 2], y = I.xy[v * 2 + 1];
       const yc = Math.min(body.y1 - 0.5, Math.max(lm.yCrotch + 6, y)), s = body.torsoAt(yc);
       const rx = s.rx + 1.5, rz = (back ? s.rzB : s.rzF) + 1.5, R = (rx + rz) / 2;
-      const th = x / R; const X = rx * Math.sin(th), Z = Math.cos(th) * rz * (back ? -1 : 1);
-      const j = v * 3; sim.pos[j] = X; sim.pos[j + 1] = y; sim.pos[j + 2] = Z;
+      const th = x / R; const j = v * 3; sim.pos[j] = rx * Math.sin(th); sim.pos[j + 1] = y; sim.pos[j + 2] = Math.cos(th) * rz * (back ? -1 : 1);
     }
-    sim.prev.set(sim.pos); holdPins(); sim.wake(); sfx.paper();
+    sim.prev.set(sim.pos); holdPins(); sim.wake(); if (!fresh) sfx.paper();
+  }
+  function resetColors() { if (!S.mesh) return; const c = S.mesh.geometry.attributes.color; c.array.fill(1); c.needsUpdate = true; }
+  function heatColors() {
+    const sim = S.G.sim, n = S.I.nV, acc = new Float32Array(n), cnt = new Float32Array(n), { i: Ix, r: R } = sim.stretch, p = sim.pos;
+    for (let k = 0, c = 0; k < Ix.length; k += 2, c++) { const a = Ix[k], b = Ix[k + 1]; const d = Math.hypot(p[b * 3] - p[a * 3], p[b * 3 + 1] - p[a * 3 + 1], p[b * 3 + 2] - p[a * 3 + 2]) / (R[c] || 1); acc[a] += d; acc[b] += d; cnt[a]++; cnt[b]++; }
+    const col = S.mesh.geometry.attributes.color, A = col.array;
+    for (let v = 0; v < n; v++) {
+      const r = cnt[v] ? acc[v] / cnt[v] : 1;
+      if (r > 1.008) { const t = Math.min(1, (r - 1.008) / 0.03); A[v * 3] = 1; A[v * 3 + 1] = 1 - 0.7 * t; A[v * 3 + 2] = 1 - 0.75 * t; }
+      else if (r < 0.985) { const t = Math.min(1, (0.985 - r) / 0.08); A[v * 3] = 1 - 0.7 * t; A[v * 3 + 1] = 1 - 0.45 * t; A[v * 3 + 2] = 1; }
+      else { A[v * 3] = A[v * 3 + 1] = A[v * 3 + 2] = 1; }
+    }
+    col.needsUpdate = true;
   }
   function flatSVG(F) {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const p of F.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
     const pad = 4, w = x1 - x0 + pad * 2, h = y1 - y0 + pad * 2;
     const T = p => `${(p.x - x0 + pad).toFixed(2)} ${(y1 - p.y + pad).toFixed(2)}`;
     const grid = []; for (let x = Math.ceil(x0 / 5) * 5; x < x1; x += 5) grid.push(`<line x1="${x - x0 + pad}" y1="0" x2="${x - x0 + pad}" y2="${h}"/>`); for (let y = Math.ceil(y0 / 5) * 5; y < y1; y += 5) grid.push(`<line x1="0" y1="${y1 - y + pad}" x2="${w}" y2="${y1 - y + pad}"/>`);
+    const cx = (x0 + x1) / 2 - x0 + pad, L = h * 0.2, gx = F.bias ? L * 0.7071 : 0, gy = F.bias ? L * 0.7071 : L;
     return `<svg class="dwflat" viewBox="0 0 ${w.toFixed(1)} ${h.toFixed(1)}"><g stroke="rgba(38,50,74,.12)" stroke-width="0.15">${grid.join('')}</g>
       <path d="M${F.pts.map(T).join('L')}Z" fill="rgba(239,227,201,.85)" stroke="#26324a" stroke-width="0.4"/>
       ${F.fold ? `<line x1="${-x0 + pad}" y1="0" x2="${-x0 + pad}" y2="${h}" stroke="#b2322e" stroke-width="0.3" stroke-dasharray="1.5 0.6 0.3 0.6"/>` : ''}
-      ${F.darts.map(k => { const [a, p, b] = k.map(i => F.pts[i]); return `<path d="M${T(a)}L${T(p)}L${T(b)}" fill="none" stroke="#2f5d8a" stroke-width="0.35"/>`; }).join('')}
-      <line x1="${(x0 + x1) / 2 - x0 + pad}" y1="${h * 0.3}" x2="${(x0 + x1) / 2 - x0 + pad}" y2="${h * 0.7}" stroke="#b2322e" stroke-width="0.3" marker-end="url(#dwArr)"/>
+      ${(F.darts || []).map(k => { const [a, p, b] = k.map(i => F.pts[i]); return a && p && b ? `<path d="M${T(a)}L${T(p)}L${T(b)}" fill="none" stroke="#2f5d8a" stroke-width="0.35"/>` : ''; }).join('')}
+      ${(F.notches || []).map(i => { const p = F.pts[i]; if (!p) return ''; const X = p.x - x0 + pad, Y = y1 - p.y + pad; return `<path d="M${X - 0.8} ${Y - 0.9}L${X + 0.8} ${Y - 0.9}L${X} ${Y + 0.3}Z" fill="#b2322e"/>`; }).join('')}
+      ${(F.gathers || []).map(([a, b]) => { const p = F.pts[a], q = F.pts[b]; if (!p || !q) return ''; return `<path d="M${T(p)}L${T(q)}" fill="none" stroke="#c98a3d" stroke-width="0.8" stroke-dasharray="0.6 0.5"/>`; }).join('')}
+      <line x1="${cx - gx}" y1="${h / 2 + gy}" x2="${cx + gx}" y2="${h / 2 - gy}" stroke="#b2322e" stroke-width="0.3" marker-end="url(#dwArr)"/>
       <defs><marker id="dwArr" viewBox="0 0 6 6" refX="3" refY="3" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L6 3L0 6z" fill="#b2322e"/></marker></defs></svg>`;
   }
 
   // ---------- 循环 ----------
-  let raf = 0, alive = true, last = performance.now();
+  let raf = 0, alive = true, lastSave = 0, lastLesson = 0;
   const loop = () => {
     if (!alive) return;
-    const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (S.G) {
-      const sim = S.G.sim;
-      if (!drag && sim.settled === false) { sim.step(1 / 60); holdPins(); }
+      const sim = S.G.sim, moving = sim.settled === false;
+      if (!drag && moving) { sim.step(1 / 60); holdPins(); }
       const pos = S.mesh.geometry.attributes.position; pos.array.set(sim.pos.subarray(0, S.I.nV * 3)); pos.needsUpdate = true; S.mesh.geometry.computeVertexNormals();
+      if (S.heat) heatColors();
+      const t = performance.now();
+      if (moving && t - lastSave > 4000) { lastSave = t; saveSoon(); }
+      if (t - lastLesson > 1000) { lastLesson = t; lessonTick(); }
     }
     controls.update(); renderer.render(scene, camera);
     raf = requestAnimationFrame(loop);
   };
   raf = requestAnimationFrame(loop);
-  function close() {
-    alive = false; cancelAnimationFrame(raf); ro.disconnect(); disposeMuslin(); renderer.dispose(); root.remove(); X.onDrapeClose && X.onDrapeClose();
+  async function close() {
+    if (!alive) return;
+    if (S.proj) { try { await saveSoon(true); } catch (e) { /* 忽略 */ } }
+    alive = false; cancelAnimationFrame(raf); ro.disconnect(); disposeMuslin(); renderer.dispose(); root.remove(); document.removeEventListener('keydown', escKey, true); X.onDrapeClose && X.onDrapeClose();
   }
-  root.querySelector('#dwClose').onclick = close;
-  const esc2 = e => { if (e.key === 'Escape' && document.getElementById('drapeWB')) { e.stopImmediatePropagation(); close(); document.removeEventListener('keydown', esc2, true); } };
-  document.addEventListener('keydown', esc2, true);
-  renderSide(); setStep(0);
+  root.querySelector('#dwClose').onclick = () => close();
+  const escKey = e => { if (e.key === 'Escape' && document.getElementById('drapeWB') && document.getElementById('dlgGame').hidden) { e.stopImmediatePropagation(); close(); } };
+  document.addEventListener('keydown', escKey, true);
+
+  // ---------- 入口 ----------
+  setForm(state.M, state.gender);
+  if (opts.projectId) await openProject(opts.projectId);
+  else if (opts.lesson) {
+    const L = DRAPE_LESSONS.find(l => l.id === opts.lesson);
+    await newProject(L.plan, { name: `立裁课 · ${L.zh}`, lesson: L.id, addons: L.addon ? [L.panel] : [] });
+    loadPanel(L.panel); setHint(esc(L.intro)); lessonTick(true);
+  } else { S.screen = 'projects'; renderSide(); }
+
   // 测试与调试用
-  root._dbg = { S, loadPanel, addPin, addDart, takeOff, keepPiece, save, wrap, pickUV: (u, v) => { const L = locate({ xy: S.I.xy, tris: S.I.mesh.tris }, u, v); return L ? { tri: [L.a, L.b, L.c], w: [L.u, L.v, L.w] } : null; }, chalkUV: (u, v) => { const c = root._dbg.pickUV(u, v); S.chalk.push(c); paintTex(); renderSide(); }, close: () => { S.closed = true; paintTex(); renderSide(); }, smoothAll: () => { const sim = S.G.sim; for (let k = 0; k < 40; k++) for (let v = 0; v < sim.n; v += 7) smoothAt({ x: sim.pos[v * 3], y: sim.pos[v * 3 + 1], z: sim.pos[v * 3 + 2] }); }, camera, renderer, body, lm, M };
+  root._dbg = { S, loadPanel, addPin, addFold, addGather, takeOff, keepPiece, save, wrap, newProject, openProject, redrapeFromDone, syncFromStudio, lessonMetrics, saveNow: () => saveSoon(true),
+    pickUV: atUV, chalkUV: (u, v) => { const c = atUV(u, v); S.ps.chalk.push(c); paintTex(); renderSide(); }, close: () => { S.ps.closed = true; paintTex(); renderSide(); },
+    smoothAll: () => { const sim = S.G.sim; for (let k = 0; k < 40; k++) for (let v = 0; v < sim.n; v += 7) smoothAt({ x: sim.pos[v * 3], y: sim.pos[v * 3 + 1], z: sim.pos[v * 3 + 2] }); },
+    exit: close, setTool: t => { S.tool = t; renderSide(); }, get body() { return body; }, get lm() { return lm; }, get M() { return M; }, camera, renderer };
   return root;
 }

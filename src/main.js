@@ -25,10 +25,11 @@ const SYSTEM_NAMES = Object.fromEntries(SYSTEMS.map(s => [s.id, s.zh]));
 import { visited } from './game/travel.js';
 import { fitCheck, fixEdge, fixCap } from './sim/fitcheck.js';
 import { initGlossary } from './ui/glossary.js';
-import { initVault, openVault, storeDesign, putVault } from './ui/vault.js';
+import { initVault, openVault, storeDesign, putVault, setDrapeOpener } from './ui/vault.js';
 import { openGrading } from './ui/grading.js';
 import { openTechPack } from './ui/techpack.js';
 import { openDrape } from './drape/workbench.js';
+import { initPractice, openPractice, markLesson } from './ui/practice.js';
 import { loadJsPDF } from './export/render.js';
 import { openCity, openStation } from './ui/townui.js';
 
@@ -642,8 +643,14 @@ function bindUI() {
       return out;
     },
   };
-  const goDrape = () => { if (mapOpen) closeMap(); openDrape(extra); };
-  $('#bDrape').onclick = goDrape; $('#mDrape').onclick = goDrape;
+  extra.studioPieces = () => state.pieces;
+  extra.onLessonDone = id => markLesson(id);
+  initPractice({ dlg, closeDlg, toast, openDrapeLesson: id => goDrape({ lesson: id }) });
+  $('#mPractice').onclick = () => { if (mapOpen) closeMap(); openPractice(); };
+  const goDrape = (o = {}) => { if (mapOpen) closeMap(); closeDlg(); return openDrape(extra, o); };
+  window.__goDrape = goDrape;
+  setDrapeOpener(id => goDrape({ projectId: id }));
+  $('#bDrape').onclick = () => goDrape(); $('#mDrape').onclick = () => goDrape();
   $('#mGrade').onclick = () => { if (!state.pieces.length) { toast('还没有纸样可以放码'); return; } openGrading(extra); };
   $('#mTech').onclick = () => { if (!state.pieces.length) { toast('还没有纸样'); return; } openTechPack(extra); };
   // 触屏：首次提示长按抓布料

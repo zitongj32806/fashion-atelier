@@ -8,7 +8,9 @@ import { orderType } from '../game/customers.js';
 import { kindOf, KINDS } from '../game/kinds.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let X = null;
+let X = null, drapeOpener = null;
+/** 「回到立裁继续改」由 main 注入 */
+export function setDrapeOpener(fn) { drapeOpener = fn; }
 export function initVault(api) { X = api; refresh(); }
 
 // ---------- IndexedDB ----------
@@ -57,7 +59,7 @@ export async function openVault() {
       <div class="vt"><b class="vn">${esc(v.name)}</b>
         <small>${esc(g ? g.zh : v.garmentId)} · ${esc(f.zh)} · ${v.gender === 'male' ? '男' : '女'} ${esc(v.sizeId)} · ${esc(SYSTEMS.find(s => s.id === v.system)?.short || '')}${v.graded ? ' · 放码' : v.draped ? ' · 立裁' : v.edited ? ' · 手改过' : ''}</small>
         <small>${new Date(v.date).toLocaleDateString('zh-CN')}${o ? (sizeOk ? ' · <span class="ok">号型一致</span>' : ' · <span class="bad">号型不同</span>') : ''}</small></div>
-      <div class="va">${o ? `<button class="pri" data-vs="${v.id}">提交给 ${esc(o.name)}</button>` : ''}<button data-vo="${v.id}">打开编辑</button><button data-vr="${v.id}">改名</button><button data-vd="${v.id}" class="del">删除</button></div></div>`;
+      <div class="va">${o ? `<button class="pri" data-vs="${v.id}">提交给 ${esc(o.name)}</button>` : ''}<button data-vo="${v.id}">打开编辑</button>${v.drapeId && drapeOpener ? `<button data-vdr="${v.drapeId}">回到立裁继续改</button>` : ''}<button data-vr="${v.id}">改名</button><button data-vd="${v.id}" class="del">删除</button></div></div>`;
   };
   const b = dlg(`<h2>纸样仓库</h2>
     <p class="note">保存的是完整纸样（衣片、缝线、配件、参数、制版体系、号型、面料）。${o ? `当前订单：<b>${esc(o.name)}</b> 要 ${esc(orderType(o).checks[0]?.zh || '')}，号型 ${esc(o.sizeId)}。` : ''}</p>
@@ -66,6 +68,7 @@ export async function openVault() {
   b.querySelector('#vSave').onclick = async () => { const n = prompt('给这份纸样起个名字', X.vaultCapture().name); if (n === null) return; await storeDesign(n.trim() || undefined); openVault(); };
   b.querySelectorAll('[data-vf]').forEach(x => x.onclick = () => { filter = x.dataset.vf; openVault(); });
   b.querySelectorAll('[data-vo]').forEach(x => x.onclick = () => { const v = vault.find(q => q.id === x.dataset.vo); closeDlg(); X.vaultLoad(v, null); X.toast(`已打开：${v.name}`); });
+  b.querySelectorAll('[data-vdr]').forEach(x => x.onclick = () => { closeDlg(); drapeOpener(x.dataset.vdr); });
   b.querySelectorAll('[data-vr]').forEach(x => x.onclick = async () => { const v = vault.find(q => q.id === x.dataset.vr); const n = prompt('新名字', v.name); if (n && n.trim()) { await rename(v.id, n.trim()); openVault(); } });
   b.querySelectorAll('[data-vd]').forEach(x => x.onclick = async () => {
     if (x.dataset.sure) { await remove(x.dataset.vd); openVault(); return; }

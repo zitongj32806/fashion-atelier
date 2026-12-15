@@ -64,6 +64,10 @@ export function canvasEl(host) {
 }
 export function hud(host, html) { let h = host.querySelector('.mgh'); if (!h) { h = document.createElement('div'); h.className = 'mgh'; host.prepend(h); } h.innerHTML = html; }
 export const clamp01 = v => Math.max(0, Math.min(1, v));
+/** 难度（练习场可选）：0 简单 · 1 普通 · 2 困难。时间和容差随难度变化 */
+export const difficulty = { level: 1 };
+export const dT = t => t * [1.35, 1, 0.75][difficulty.level];
+export const dTol = x => x * [1.4, 1, 0.7][difficulty.level];
 
 // =====================================================================
 // 1. 裁剪
@@ -76,7 +80,7 @@ export function playCut(host) {
     const outline = F.pts, R = resample(outline, 240);
     const hitN = new Uint8Array(R.pts.length);
     const path = []; let devSum = 0, devN = 0, lastSnip = 0, lastMiss = 0, down = false, travel = 0;
-    const T = 20, t0 = performance.now(); let done = false, raf;
+    const T = dT(20), t0 = performance.now(); let done = false, raf;
     const fabric = fabColor();
     const draw = () => {
       fabricBg(g, '#efe6d3');
@@ -92,7 +96,7 @@ export function playCut(host) {
     const finish = () => {
       if (done) return; done = true; cancelAnimationFrame(raf);
       const cov = hitN.reduce((a, b) => a + b, 0) / hitN.length, mean = devN ? devSum / devN : 30;
-      const acc = clamp01(1 - mean / 16);
+      const acc = clamp01(1 - mean / dTol(16));
       const score = Math.round(100 * Math.pow(cov, 1.15) * acc);
       // 剪下来的衣片“抬起来”
       draw(); g.save(); g.shadowColor = 'rgba(40,30,15,.35)'; g.shadowBlur = 14; g.shadowOffsetY = 8; pathPoly(g, outline); g.fillStyle = fabric; g.fill(); g.restore();
@@ -131,7 +135,7 @@ export function playCut(host) {
 export function playSew(host) {
   return new Promise(resolve => {
     const { c, g } = canvasEl(host);
-    const BPM = 108, beat = 60 / BPM, N = 16, lead = 1.8, NEEDLE = 430, SPEED = 200; // px/s
+    const BPM = [92, 108, 126][difficulty.level], beat = 60 / BPM, N = 16, lead = 1.8, NEEDLE = 430, SPEED = 200; // px/s
     const notes = Array.from({ length: N }, (_, i) => ({ t: lead + i * beat, hit: null }));
     // 中段加两个半拍，增加一点变化
     notes[9].t -= beat / 2; notes[13].t -= beat / 2;
@@ -141,7 +145,7 @@ export function playSew(host) {
       if (done) return; const t = now();
       let best = null, bd = 1e9; for (const n of notes) if (!n.hit) { const d = Math.abs(n.t - t); if (d < bd) { bd = d; best = n; } }
       if (!best || bd > 0.25) { sfx.miss(); combo = 0; return; }
-      best.hit = bd <= 0.075 ? 'perfect' : bd <= 0.15 ? 'good' : 'miss';
+      best.hit = bd <= dTol(0.075) ? 'perfect' : bd <= dTol(0.15) ? 'good' : 'miss';
       if (best.hit === 'miss') { sfx.miss(); combo = 0; } else { sfx.sew(); combo++; }
       stitches.push({ q: best.hit, x0: t });
     };
@@ -226,7 +230,7 @@ export function playPin(host) {
     const sideAt = (y, side) => { let best = null, bd = 1e9; for (const p of target) { if ((side < 0) !== (p[0] < cx)) continue; const d = Math.abs(p[1] - y); if (d < bd) { bd = d; best = p; } } return best || target[0]; };
     const pinSpots = [sideAt(midY, -1), sideAt(midY, 1), byY[byY.length - 1][0], byY[byY.length - 2][0]].map(p => ({ x: p[0], y: p[1], done: false }));
     let off = [-170 + Math.random() * 40, 60 + Math.random() * 30], drag = null, snapped = false, snapErr = 0, misses = 0;
-    const T = 20, t0 = performance.now(); let done = false, raf;
+    const T = dT(20), t0 = performance.now(); let done = false, raf;
     const fabric = fabColor();
     const draw = () => {
       g.fillStyle = '#efe6d3'; g.fillRect(0, 0, W, H);

@@ -4,7 +4,7 @@ import { state } from '../core/store.js';
 import * as sfx from './sfx.js';
 import { getFabric } from '../render/fabrics.js';
 import { getTrim } from '../render/trims.js';
-import { W, H, INK, RED, CHALK, fabColor, mainOutline, fit, pathPoly, canvasEl, hud, clamp01, resample } from './minigames.js';
+import { W, H, INK, RED, CHALK, fabColor, mainOutline, fit, pathPoly, canvasEl, hud, clamp01, resample, dT, dTol, difficulty } from './minigames.js';
 
 const now = () => performance.now() / 1000;
 function shade(hex, k) {
@@ -47,7 +47,7 @@ export function playPress(host) {
     const X0 = 60, X1 = 660, SY = 220, NC = 100, cw = (X1 - X0) / NC;
     const open = new Float32Array(NC), heat = new Float32Array(NC), scorch = new Uint8Array(NC);
     let iron = null, down = false, steam = false, water = 1, t0 = now(), last = t0, done = false, lastSnd = 0;
-    const T = 16;
+    const T = dT(16);
     const steamBtn = button(host, '按住喷蒸汽', 'mgsteam');
     const sOn = e => { e.preventDefault(); steam = true; }, sOff = () => { steam = false; };
     steamBtn.addEventListener('pointerdown', sOn); steamBtn.addEventListener('pointerup', sOff); steamBtn.addEventListener('pointerleave', sOff);
@@ -58,7 +58,7 @@ export function playPress(host) {
       document.removeEventListener('keydown', key); document.removeEventListener('keyup', key);
       const cov = open.reduce((a, v) => a + Math.min(1, v), 0) / NC, sc = scorch.reduce((a, v) => a + v, 0) / NC;
       const score = Math.round(100 * clamp01(Math.pow(cov, 1.2) * (1 - sc * 2.5)));
-      resolve({ score, detail: `压开 ${Math.round(cov * 100)}% 的缝份${sc > 0 ? ` · 烫坏 ${Math.max(1, Math.round(sc * 100))}%` : ' · 没有烫坏'}` });
+      resolve({ score, meta: { scorch: sc, fabric: state.fabric.id }, detail: `压开 ${Math.round(cov * 100)}% 的缝份${sc > 0 ? ` · 烫坏 ${Math.max(1, Math.round(sc * 100))}%` : ' · 没有烫坏'}` });
     };
     const drawIron = (x, y) => {
       g.save(); g.translate(x, y);
@@ -155,7 +155,7 @@ export function playMarker(host) {
     const MX0 = 20, MY0 = 64, MX1 = 540, MY1 = 404;
     const s = (MY1 - MY0) / FW, LMAX = (MX1 - MX0) / s;         // px/cm
     const queue = pieces.slice(); let held = null, done = false, t0 = now();
-    const T = 30;
+    const T = dT(30);
     const shapeAt = p => p.loc.map(([x, y]) => [p.at[0] + (p.flip ? -x : x), p.at[1] + (p.flip ? -y : y)]);
     const GW = Math.ceil(LMAX), GH = FW, grid = new Uint8Array(GW * GH);
     const validate = () => {
@@ -178,7 +178,7 @@ export function playMarker(host) {
       const util = L ? ok.reduce((a, p) => a + p.a, 0) / (FW * L) : 0;
       const placedFrac = ok.length / pieces.length;
       const score = Math.round(100 * placedFrac * clamp01(0.25 + (util - 0.35) / 0.35 * 0.75));
-      resolve({ score, detail: `排好 ${ok.length}/${pieces.length} 片 · 用料 ${(L / 100).toFixed(2)} m（幅宽 ${FW} cm）· 利用率 ${Math.round(util * 100)}%` });
+      resolve({ score, meta: { util, all: ok.length === pieces.length }, detail: `排好 ${ok.length}/${pieces.length} 片 · 用料 ${(L / 100).toFixed(2)} m（幅宽 ${FW} cm）· 利用率 ${Math.round(util * 100)}%` });
     };
     const flipBtn = button(host, '转 180°（布纹不变）');
     const doneBtn = button(host, '排好了', 'pri');
@@ -262,7 +262,7 @@ export function playPlaid(host) {
   return new Promise(resolve => {
     const { c, g, toXY } = canvasEl(host);
     const fab = fabColor(), acc = state.fabric.accent || '#ffffff', print = state.fabric.print;
-    const P = 56, R = 3, T = 18;
+    const P = 56, R = 3, T = dT(18);
     let round = 0, off = 0, target = 0, drag = null, done = false, t0 = now();
     const errs = [];
     const newRound = () => { target = (Math.random() - 0.5) * P * 0.9; off = target + (Math.random() < 0.5 ? -1 : 1) * (P * 0.25 + Math.random() * P * 0.2); };
@@ -281,8 +281,8 @@ export function playPlaid(host) {
       if (done) return; done = true; stopLoop();
       while (errs.length < R) errs.push(P / 2);
       const mean = errs.reduce((a, b) => a + b, 0) / errs.length;
-      const score = Math.round(100 * clamp01(1 - mean / (P * 0.35)));
-      resolve({ score, detail: `平均错位 ${(mean / P * 6).toFixed(1)} mm（每道侧缝）` });
+      const score = Math.round(100 * clamp01(1 - mean / dTol(P * 0.35)));
+      resolve({ score, meta: { mm: mean / P * 6 }, detail: `平均错位 ${(mean / P * 6).toFixed(1)} mm（每道侧缝）` });
     };
     const btn = button(host, '对好了，车缝', 'pri');
     btn.onclick = () => {
@@ -321,7 +321,7 @@ export function playZip(host) {
     const zt = (state.trims || []).find(t => getTrim(t.type)?.group === 'zip');
     const invis = zt && zt.type === 'invisZip';
     const zcol = (zt && getTrim(zt.type)?.color) || '#c9a46a';
-    const ZX = 300, GAPX = invis ? 9 : 20, Y0 = 50, Y1 = 400, DUR = 10;
+    const ZX = 300, GAPX = invis ? 9 : 20, Y0 = 50, Y1 = 400, DUR = [12, 10, 8][difficulty.level];
     let nx = ZX + GAPX + 30, t0 = now(), done = false, last = t0, keys = 0;
     const trail = [], devs = [];
     const drift = y => Math.sin(y / 46) * 9 + Math.sin(y / 17 + 1) * 3;   // 布料被拉动的偏移
@@ -331,7 +331,7 @@ export function playZip(host) {
       if (done) return; done = true; stopLoop();
       document.removeEventListener('keydown', key); document.removeEventListener('keyup', key);
       const mean = devs.length ? devs.reduce((a, b) => a + b, 0) / devs.length : 20;
-      const score = Math.round(100 * clamp01(1 - (mean - 1.2) / 11));
+      const score = Math.round(100 * clamp01(1 - (mean - 1.2) / dTol(11)));
       resolve({ score, detail: `${invis ? '隐形拉链 · ' : ''}线迹平均偏离 ${(mean / 20 * 6).toFixed(1)} mm` });
     };
     const tick = () => {
@@ -383,7 +383,7 @@ export function playButtons(host) {
   return new Promise(resolve => {
     const { c, g, toXY } = canvasEl(host);
     const fab = fabColor(), lc = lineCol(fab);
-    const N = buttonCount(), CX = 360, YA = 72, YB = 388, T = 14;
+    const N = buttonCount(), CX = 360, YA = 72, YB = 388, T = dT(14);
     const btns = [[CX, YA], [CX, YB]];
     const bt = (state.trims || []).find(t => ['button', 'cn'].includes(getTrim(t.type)?.group));
     const bcol = (bt && getTrim(bt.type)?.color) || '#3b2b26';
@@ -459,13 +459,13 @@ export function playQC(host) {
     });
     function pipT(q) { return pip(q[0], q[1], pts); }
     const skipSet = new Set(); defects.filter(d => d.id === 'skip').forEach(d => { for (let k = -3; k <= 3; k++) skipSet.add((d.idx + k + R.length) % R.length); });
-    let misses = 0, done = false, t0 = now(); const T = 18, marks = [];
+    let misses = 0, done = false, t0 = now(); const T = dT(18), marks = [];
     const finish = () => {
       if (done) return; done = true; stopLoop();
       const f = defects.filter(d => d.found).length;
       draw(true);
       const score = Math.round(clamp01(f / defects.length - misses * 0.06) * 100);
-      resolve({ score, detail: `找出 ${f}/${defects.length} 处${misses ? ` · 点错 ${misses} 次` : ''}${f < defects.length ? ` · 漏了：${defects.filter(d => !d.found).map(d => d.zh).join('、')}` : ''}` });
+      resolve({ score, meta: { found: f, total: defects.length, misses }, detail: `找出 ${f}/${defects.length} 处${misses ? ` · 点错 ${misses} 次` : ''}${f < defects.length ? ` · 漏了：${defects.filter(d => !d.found).map(d => d.zh).join('、')}` : ''}` });
     };
     const draw = (reveal) => {
       g.fillStyle = '#efe6d3'; g.fillRect(0, 0, W, H);

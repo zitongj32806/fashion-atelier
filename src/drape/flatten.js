@@ -63,6 +63,7 @@ function nearestParam(P, q) {
  * @returns { pts:[{x,y}], darts:[[ia, iapex, ib]], w, h }
  */
 export function truePattern(poly, darts = [], opt = {}) {
+  const notches = opt.notches || [], gathers = opt.gathers || [], pleats = opt.pleats || [];
   let P = poly.map(p => [p[0], p[1]]);
   if (signedArea(P) > 0) P.reverse();          // 统一为顺时针（y 向上）
   let { pts: S, corner } = smoothClosed(P, 1);
@@ -71,9 +72,16 @@ export function truePattern(poly, darts = [], opt = {}) {
     S = S.map(p => Math.abs(p[0]) < 0.8 ? [0, p[1]] : p);
     S = clipRight(S).map(p => [Math.max(0, p[0]), p[1], p[2]]);
   }
-  // 省道：替换掉两条省边之间的一小段轮廓（省道点带标签，之后按标签找回序号）
+  // 剪口、抽褶端点：插到轮廓最近的位置，带标签
+  const insertAt = (q, tag) => {
+    const L = q && nearestParam(S, opt.fold ? [Math.max(0, q[0]), q[1]] : q); if (!L || L.d > 4) return;
+    S.splice(L.i + 1, 0, [L.pt[0], L.pt[1], tag]); corner && corner.splice(L.i + 1, 0, false);
+  };
+  notches.forEach((q, k) => insertAt(q, 'n' + k));
+  gathers.forEach((g, k) => { insertAt(g.A, 'gA' + k); insertAt(g.B, 'gB' + k); });
+  // 省道 / 褶裥：替换掉两条边之间的一小段轮廓（褶裥用窄省表示，和自动制版的压线褶一样）
   let nd = 0;
-  for (const d of darts) {
+  for (const d of [...darts, ...pleats.map(p => ({ ...p, pleat: true }))]) {
     const A = opt.fold ? [Math.max(0, d.A[0]), d.A[1]] : d.A, B = opt.fold ? [Math.max(0, d.B[0]), d.B[1]] : d.B, Pp = d.P;
     const na = nearestParam(S, A), nb = nearestParam(S, B);
     if (na.d > 4 || nb.d > 4 || na.i === nb.i) continue;
@@ -108,9 +116,11 @@ export function truePattern(poly, darts = [], opt = {}) {
   }
   const D = [];
   const find = t => H.findIndex(p => p[2] === t);
+  const N = []; for (let k = 0; k < notches.length; k++) for (const pre of ['', 'm']) { const i = find(pre + 'n' + k); if (i >= 0) N.push(i); }
+  const GA = []; for (let k = 0; k < gathers.length; k++) for (const pre of ['', 'm']) { const a = find(pre + 'gA' + k), b = find(pre + 'gB' + k); if (a >= 0 && b >= 0) GA.push(pre ? [b, a, gathers[k].ratio] : [a, b, gathers[k].ratio]); }
   for (let k = 0; k < nd; k++) for (const pre of ['', 'm']) { const a = find(pre + 'dA' + k), p = find(pre + 'dP' + k), b = find(pre + 'dB' + k); if (a >= 0 && p >= 0 && b >= 0) D.push([a, p, b]); }
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const p of H) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
-  return { pts: H.map(p => ({ x: p[0], y: p[1] })), darts: D, w: x1 - x0, h: y1 - y0 };
+  return { pts: H.map(p => ({ x: p[0], y: p[1] })), darts: D, notches: N, gathers: GA, w: x1 - x0, h: y1 - y0 };
 }
 
 /**
@@ -118,7 +128,7 @@ export function truePattern(poly, darts = [], opt = {}) {
  * 成对裁的布块，贴着后中（前中）的那条边缝左右两片。
  * pieces[i]._p3：每个轮廓点在人台上的 3D 位置；_fold：前中对折的整片只用右半边
  */
-export function detectSeams(pieces, lm, tol = 2.6) {
+export function detectSeams(pieces, lm, tol = 3.0, rxAt = null) {
   const seams = [];
   const D3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   // 可用的边：对折整片只用右半边；省道两条边不参与
@@ -137,18 +147,29 @@ export function detectSeams(pieces, lm, tol = 2.6) {
   const kindOf = (pts3) => {
     const a = pts3[0], b = pts3[pts3.length - 1], dy = Math.abs(b[1] - a[1]), dh = Math.hypot(b[0] - a[0], b[2] - a[2]);
     let ys = 0; for (const p of pts3) ys += p[1]; ys /= pts3.length;
-    if (dy > dh) return 'side';
+    if (dy > dh) { // 竖直的缝：在侧面是侧缝，在前后身上是公主线之类的分割缝
+      if (!rxAt) return 'side';
+      let r = 0; for (const p of pts3) r += Math.abs(p[0]) / Math.max(1, rxAt(p[1])); r /= pts3.length;
+      return r > 0.72 ? 'side' : 'custom';
+    }
     if (ys > lm.ySP - 7) return 'shoulder';
     if (Math.abs(ys - lm.yWaist) < 6) return 'waist';
     return 'custom';
   };
-  for (let a = 0; a < pieces.length; a++) for (let b = a + 1; b < pieces.length; b++) {
-    const A = pieces[a], B = pieces[b], EA = edges(A), EB = edges(B);
+  const zoneOf = pc => pc.zone?.type || 'body';
+  for (let a = 0; a < pieces.length; a++) for (let b = a; b < pieces.length; b++) {
+    const A = pieces[a], B = pieces[b], self = a === b;
+    if (self && zoneOf(A) !== 'arm') continue;           // 只有袖子会自己和自己缝（袖底缝）
+    const EA = edges(A), EB0 = edges(B);
+    const EB = self ? EB0 : EB0;
     const cloud = EB.flat().filter(Boolean); if (!cloud.length) continue;
-    const near = p => { let m = 1e9; for (const q of cloud) { const d = D3(p, q); if (d < m) m = d; } return m; };
+    const nA = A.pts.length;
+    const cloudFor = i => self ? EB.flatMap((e, j) => e && Math.min((i - j + nA) % nA, (j - i + nA) % nA) > 2 ? e : []) : cloud;
+    const nearIn = (p, cl) => { let m = 1e9; for (const q of cl) { const d = D3(p, q); if (d < m) m = d; } return m; };
+    const near = p => nearIn(p, cloud);
     // 一条边算“贴在一起”：大部分采样点都挨着另一块布；或者两个端点分别挨着另一块布同一条边的两端、长度也差不多（比如别在肩线上的肩缝）
     const endMatch = e => EB.some(f => { if (!f) return false; const la = e.length - 1, lb = f.length - 1; if (Math.abs(la - lb) > Math.max(2, la * 0.25)) return false; const s0 = f[0], s1 = f[f.length - 1]; return (D3(e[0], s0) < tol + 0.8 && D3(e[e.length - 1], s1) < tol + 0.8) || (D3(e[0], s1) < tol + 0.8 && D3(e[e.length - 1], s0) < tol + 0.8); });
-    const hit = EA.map(e => e ? (e.filter(p => near(p) < tol).length / e.length >= 0.6 || endMatch(e)) : false);
+    const hit = EA.map((e, i) => { if (!e) return false; const cl = cloudFor(i); return e.filter(p => nearIn(p, cl) < tol).length / e.length >= 0.6 || (!self && endMatch(e)); });
     for (const [s, e] of runs(hit)) {
       const idx = []; for (let k = s; ; k = (k + 1) % hit.length) { idx.push(k); if (k === e) break; }
       const p3 = idx.flatMap(k => EA[k]); let len = 0; for (let k = 1; k < p3.length; k++) len += D3(p3[k - 1], p3[k]);
@@ -157,9 +178,18 @@ export function detectSeams(pieces, lm, tol = 2.6) {
       const vB = EB.map((ed, j) => ed ? [j, ed[0]] : null).concat(EB.map((ed, j) => ed ? [(j + 1) % B.pts.length, ed[ed.length - 1]] : null)).filter(Boolean);
       const nb = p => { let bj = -1, bd = 1e9; for (const [j, q] of vB) { const d = D3(q, p); if (d < bd) { bd = d; bj = j; } } return bj; };
       const j0 = nb(p3[0]), j1 = nb(p3[p3.length - 1]); if (j0 < 0 || j0 === j1) continue;
-      seams.push({ id: uid('s'), kind: kindOf(p3), a: { piece: A.id, inst: 'main', from: A.pts[i0].id, to: A.pts[i1].id }, b: { piece: B.id, inst: 'main', from: B.pts[j0].id, to: B.pts[j1].id }, mirror: true });
+      if (self) { // 袖底缝：同一块布的两条边，只记一次
+        const key = [Math.min(i0, j0), Math.max(i0, j0)].join(':'); if (seams.some(x => x._self === A.id + key)) continue;
+        if (idx.includes(j0) || idx.includes((j1 - 1 + nA) % nA)) continue;
+        seams.push({ id: uid('s'), kind: 'sleeve', _self: A.id + key, a: { piece: A.id, inst: 'main', from: A.pts[i0].id, to: A.pts[i1].id }, b: { piece: A.id, inst: 'main', from: A.pts[j0].id, to: A.pts[j1].id }, mirror: true });
+        continue;
+      }
+      const z = [zoneOf(A), zoneOf(B)];
+      const kind = z.includes('arm') ? 'armhole' : z.includes('neck') ? 'collar' : kindOf(p3);
+      seams.push({ id: uid('s'), kind, mirror: !(A.single || B.single), a: { piece: A.id, inst: 'main', from: A.pts[i0].id, to: A.pts[i1].id }, b: { piece: B.id, inst: 'main', from: B.pts[j0].id, to: B.pts[j1].id } });
     }
   }
+  seams.forEach(x => delete x._self);
   // 成对裁的布块：贴着中线（x≈0）的边，左右两片互缝
   for (const P of pieces) {
     if (!P.pair) continue;

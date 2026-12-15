@@ -3,7 +3,7 @@
 // ② 抚平：顺着前中往两侧抹，把胸部的余量抚平
 // ③ 别针：在肩线和侧缝的红色 × 处别上珠针
 import * as sfx from './sfx.js';
-import { W, H, INK, RED, CHALK, canvasEl, hud, clamp01 } from './minigames.js';
+import { W, H, INK, RED, CHALK, canvasEl, hud, clamp01, dT } from './minigames.js';
 
 const now = () => performance.now() / 1000;
 
@@ -22,7 +22,7 @@ export function playDrape(host) {
     const pins = [[CX - 78, 96], [CX + 78, 96], [CX - 112, 205], [CX + 112, 205]].map(([x, y]) => ({ x, y, done: false }));
     let stage = 0, drag = null, done = false, t0 = now(), misses = 0, lastSmooth = 0;
     let gErr = 0, aErr = 0;
-    const T = 24;
+    const T = dT(24);
     const toLocal = (x, y) => { const dx = x - mx, dy = y - my, cs = Math.cos(-ang), sn = Math.sin(-ang); return [dx * cs - dy * sn, dx * sn + dy * cs]; };
     const toWorld = (u, v) => { const cs = Math.cos(ang), sn = Math.sin(ang); return [mx + u * cs - v * sn, my + u * sn + v * cs]; };
     const wrMean = () => wr.reduce((a, b) => a + b, 0) / wr.length;
