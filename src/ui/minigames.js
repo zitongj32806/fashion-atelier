@@ -6,14 +6,14 @@
 import { state } from '../core/store.js';
 import * as sfx from './sfx.js';
 import { getFabric } from '../render/fabrics.js';
-const fabColor = () => { try { return state.fabric.color || getFabric(state.fabric.id).color || '#e9dcc4'; } catch (e) { return '#e9dcc4'; } };
+export const fabColor = () => { try { return state.fabric.color || getFabric(state.fabric.id).color || '#e9dcc4'; } catch (e) { return '#e9dcc4'; } };
 
 const reduced = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const W = 720, H = 440;
-const INK = '#26324a', RED = '#b2322e', CHALK = '#f5f1e8';
+export const W = 720, H = 440;
+export const INK = '#26324a', RED = '#b2322e', CHALK = '#f5f1e8';
 
 /** 当前作品里面积最大的衣片轮廓（只读；对称衣片已是完整轮廓） */
-function mainOutline() {
+export function mainOutline() {
   let best = null, area = 0;
   for (const pc of state.pieces || []) {
     const P = pc.pts.map(q => [q.x, q.y]); if (P.length < 3) continue;
@@ -24,7 +24,7 @@ function mainOutline() {
   return { name: best.pc.zh || '衣片', P: best.P };
 }
 /** 把轮廓缩放进一个矩形（屏幕坐标，y 朝下） */
-function fit(P, box, pad = 0) {
+export function fit(P, box, pad = 0) {
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
   for (const [x, y] of P) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   const s = Math.min((box.w - pad * 2) / (x1 - x0), (box.h - pad * 2) / (y1 - y0));
@@ -32,7 +32,7 @@ function fit(P, box, pad = 0) {
   return { pts: P.map(([x, y]) => [ox + (x - x0) * s, oy + (y1 - y) * s]), s };
 }
 /** 沿多边形均匀取 n 个点 */
-function resample(pts, n) {
+export function resample(pts, n) {
   const segs = []; let L = 0;
   for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); segs.push([a, b, l]); L += l; }
   const out = []; let k = 0, acc = 0;
@@ -49,21 +49,21 @@ function segDist(p, a, b) {
   const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
   return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t);
 }
-const polyDist = (p, pts) => { let d = 1e9; for (let i = 0; i < pts.length; i++) d = Math.min(d, segDist(p, pts[i], pts[(i + 1) % pts.length])); return d; };
-function pathPoly(g, pts) { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); }
-function fabricBg(g, color = '#e9dcc4') {
+export const polyDist = (p, pts) => { let d = 1e9; for (let i = 0; i < pts.length; i++) d = Math.min(d, segDist(p, pts[i], pts[(i + 1) % pts.length])); return d; };
+export function pathPoly(g, pts) { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); }
+export function fabricBg(g, color = '#e9dcc4') {
   g.fillStyle = '#cdb68d'; g.fillRect(0, 0, W, H);
   g.fillStyle = color; g.fillRect(20, 20, W - 40, H - 40);
   g.globalAlpha = 0.08; for (let y = 20; y < H - 20; y += 3) { g.fillStyle = y % 6 ? '#000' : '#fff'; g.fillRect(20, y, W - 40, 1); } g.globalAlpha = 1;
 }
-function canvasEl(host) {
+export function canvasEl(host) {
   const c = document.createElement('canvas'); c.width = W * 2; c.height = H * 2; c.className = 'mgc';
   host.appendChild(c); const g = c.getContext('2d'); g.scale(2, 2);
   const toXY = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; };
   return { c, g, toXY };
 }
-function hud(host, html) { let h = host.querySelector('.mgh'); if (!h) { h = document.createElement('div'); h.className = 'mgh'; host.prepend(h); } h.innerHTML = html; }
-const clamp01 = v => Math.max(0, Math.min(1, v));
+export function hud(host, html) { let h = host.querySelector('.mgh'); if (!h) { h = document.createElement('div'); h.className = 'mgh'; host.prepend(h); } h.innerHTML = html; }
+export const clamp01 = v => Math.max(0, Math.min(1, v));
 
 // =====================================================================
 // 1. 裁剪

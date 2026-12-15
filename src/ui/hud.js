@@ -1,4 +1,4 @@
-import { GAMES as MG } from './minigames.js';
+import { pickGames, getGame, addSkill, skillBonus, skillsHTML, fineUnlocked, FINE_MIN, skillLv, SKILLS } from './craft.js';
 import { money, moneyText, COIN, tape, PIN, stamp, CHALK_TICK } from './motif.js';
 import { cutTransition } from './transition.js';
 import * as sfx from './sfx.js';
@@ -162,6 +162,8 @@ function boardOrders() {
     profile.board = [];
     let seed = Date.now() % 1e9;
     while (profile.board.length < 3 && seed < Date.now() % 1e9 + 400) { const o = makeOrder(seed++ * 7919); if (canUseGarment(o.garment) && !profile.board.some(b => b.type === o.type)) profile.board.push(o); }
+    // 做工技能总等级 ≥ 5：报酬最高的一单变成精工单
+    if (fineUnlocked() && profile.board.length) { const top = profile.board.reduce((a, b) => b.pay > a.pay ? b : a); top.fine = true; }
     saveProfile();
   }
   return profile.board;
@@ -175,7 +177,7 @@ function trendTag(o) {
 export function openBoard() {
   const os = boardOrders();
   const b = dlg(`<h2>今日订单</h2><p class="note">选一位顾客接单。接单后人台会换成顾客的号型。报酬取决于需求、做工和加分项；同时符合本周潮流还能 ×1.3 或 ×2。</p>
-    <div class="orders">${os.map((o, i) => { const t = orderType(o); return `<div class="order">${isRush(o) ? stamp('急', '急单 · 报酬 +20%', 'rush') : ''}<div class="oh">${avatarSVG(o.seed, o.gender, 64)}<div><b>${esc(o.name)}</b><small>${esc(t.occasion)} · ${esc(o.sizeId)} · ${esc(getGarment(o.garment).zh)}</small></div></div>
+    <div class="orders">${os.map((o, i) => { const t = orderType(o); return `<div class="order">${isRush(o) ? stamp('急', '急单 · 报酬 +20%', 'rush') : ''}${o.fine ? stamp('精', '精工单 · 做工达标 ×1.35', 'fine') : ''}<div class="oh">${avatarSVG(o.seed, o.gender, 64)}<div><b>${esc(o.name)}</b><small>${esc(t.occasion)} · ${esc(o.sizeId)} · ${esc(getGarment(o.garment).zh)}</small></div></div>
       <p class="say">“${linkify(t.say)}”</p><ul>${t.checks.map(c => `<li class="${c.bonus ? 'bonus' : ''}">${linkify(c.zh)}</li>`).join('')}</ul>${trendTag(o)}
       <div class="of"><span class="pay">${money(o.pay)} 起</span><button class="pri" data-take="${i}">接单</button></div></div>`; }).join('')}</div>
     <div class="actions"><button id="reroll">换一批订单</button></div>`);
@@ -193,16 +195,20 @@ function takeOrder(o) {
 export function deliver() {
   const o = session.order; if (!o) return;
   const done = {};   // id -> {score, detail}
+  const MG = pickGames(o);
   const menu = () => {
     const played = Object.keys(done).length;
     const avg = played ? Math.round(Object.values(done).reduce((a, r) => a + r.score, 0) / played) : 0;
+    const sb = skillBonus(Object.keys(done));
     const b = dlg(`<h2>做工环节 <small class="en">Atelier Craft · 可选</small></h2>
-      <p class="note">交付前可以亲手做一遍：每个 10–20 秒，做工分会让报酬最多再加 20%（评价至少一星时生效）。不想玩可以直接交付，不影响评价。</p>
-      <div class="mgpick">${MG.map(m => `<button class="mgcard ${done[m.id] ? 'done' : ''}" data-mg="${m.id}"><span class="ic">${m.icon}</span><b>${m.zh}</b><small>${m.desc}</small>${done[m.id] ? `<em>${done[m.id].score} 分</em>` : '<em>约 15 秒</em>'}</button>`).join('')}</div>
-      ${played ? `<p class="trendhit">做工分 ${avg} · 报酬 +${Math.round(avg * 0.2)}%</p>` : ''}
+      <p class="note">这一单的做工题是按你的作品出的（用了条纹面料、拉链或纽扣会出对应的题）。每个 10–20 秒，做工分最多让报酬 +20%，技能等级再加最多 +10%（评价至少一星时生效）。不想玩可以直接交付，不影响评价。</p>
+      ${o.fine ? `<p class="trendhit">精工单：至少玩 2 个、做工平均 ≥ ${FINE_MIN} 分，报酬 ×1.35</p>` : ''}
+      <div class="mgpick">${MG.map(m => `<button class="mgcard ${done[m.id] ? 'done' : ''}" data-mg="${m.id}"><span class="ic">${m.icon}</span><b>${m.zh}</b><small>${m.desc}</small>${m.need ? `<i class="mgneed">因为：${m.need}</i>` : ''}${done[m.id] ? `<em>${done[m.id].score} 分</em>` : `<em>${SKILLS.find(s => s.id === m.skill).zh} Lv.${skillLv(m.skill)}</em>`}</button>`).join('')}</div>
+      ${played ? `<p class="trendhit">做工分 ${avg} · 报酬 +${Math.round(avg * 0.2)}%${sb ? ` · 技能 +${Math.round(sb * 100)}%` : ''}</p>` : ''}
+      <details class="skd"><summary>我的做工技能</summary>${skillsHTML()}</details>
       <div class="actions"><button id="mgSkip">${played ? '交付' : '直接交付'}</button></div>`, false);
-    b.querySelectorAll('[data-mg]').forEach(x => x.onclick = () => play(MG.find(m => m.id === x.dataset.mg)));
-    b.querySelector('#mgSkip').onclick = () => deliverNow(played ? { avg, games: MG.filter(m => done[m.id]).map(m => `${m.zh} ${done[m.id].score}`) } : null);
+    b.querySelectorAll('[data-mg]').forEach(x => x.onclick = () => play(getGame(x.dataset.mg)));
+    b.querySelector('#mgSkip').onclick = () => deliverNow(played ? { avg, n: played, bonus: sb, games: MG.filter(m => done[m.id]).map(m => `${m.zh} ${done[m.id].score}`) } : null);
   };
   const play = async m => {
     const b = dlg(`<div class="mg"></div>`, true);
@@ -210,9 +216,11 @@ export function deliver() {
     document.getElementById('dlgGame').onclick = null;   // 拖动时松手在画面外不要误关
     const host = b.querySelector('.mg');
     const r = await m.play(host);
+    if (!host.isConnected) return;
     done[m.id] = r;
+    const up = addSkill(m.id, r.score);
     const res = document.createElement('div'); res.className = 'mgres';
-    res.innerHTML = `<span class="stampwrap">${stamp(r.score >= 85 ? '优' : r.score >= 60 ? '良' : '可', m.zh)}</span><b>${r.score} 分</b><small>${esc(r.detail)}</small><button class="pri">好</button>`;
+    res.innerHTML = `<span class="stampwrap">${stamp(r.score >= 85 ? '优' : r.score >= 60 ? '良' : '可', m.zh)}</span><b>${r.score} 分</b><small>${esc(r.detail)}</small>${up ? `<p class="lvup">${esc(up.skill)}技能升到 Lv.${up.lv}！</p>` : ''}<button class="pri">好</button>`;
     host.appendChild(res); sfx.thunk();
     res.querySelector('button').onclick = menu;
   };
@@ -223,8 +231,9 @@ function deliverNow(craft) {
   const c = ctx(), g = gradeOrder(o, c);
   const tm = trendMatch(c), mult = g.stars ? tm.mult : 1;
   const rush = isRush(o) && g.stars > 0;
-  const cm = craft && g.stars ? 1 + craft.avg * 0.002 : 1;
-  const pay = Math.round(g.pay * mult * (rush ? 1.2 : 1) * cm);
+  const cm = craft && g.stars ? 1 + craft.avg * 0.002 + (craft.bonus || 0) : 1;
+  const fineOK = !!(o.fine && g.stars && craft && craft.n >= 2 && craft.avg >= FINE_MIN);
+  const pay = Math.round(g.pay * mult * (rush ? 1.2 : 1) * cm * (fineOK ? 1.35 : 1));
   const evSt = g.stars >= 2 ? eventProgress(c) : null, ev = currentEvent();
   const up = earn(pay, g.xp, g.rep);
   profile.delivered++; profile.board = (profile.board || []).filter(b => b.id !== o.id); saveProfile();
@@ -236,6 +245,7 @@ function deliverNow(craft) {
     <div><h3>工艺</h3><ul class="chk">${g.craft.map(r => `<li class="${r.ok ? 'ok' : ''}">${esc(r.zh)}</li>`).join('')}</ul></div></div>
     ${rush ? `<p class="trendhit">急单加价 ×1.2</p>` : ''}
     ${craft ? `<p class="trendhit">做工分 ${craft.avg}（${craft.games.map(esc).join(' · ')}）${g.stars ? ` · 报酬 ×${cm.toFixed(2)}` : ''}</p>` : ''}
+    ${o.fine ? `<p class="trendhit">${fineOK ? '精工单达标 · 报酬 ×1.35' : `精工单未达标（要玩至少 2 个做工、平均 ≥ ${FINE_MIN} 分）`}</p>` : ''}
     ${tm.n ? `<p class="trendhit">潮流加成 ×${mult}：${tm.list.filter(x => x.ok).map(x => esc(x.zh)).join('、')}</p>` : ''}
     ${evSt ? `<p class="trendhit">${esc(ev.zh)} 活动进度 ${evSt.n}/${EVENT_GOAL}${evSt.n >= EVENT_GOAL ? ' · 去广场的潮流公告领奖！' : ''}</p>` : ''}
     <p class="gain">${money(pay, '+')} · 经验 +${g.xp}${up ? ` · <b class="lvup">升级！${esc(up.zh)} Lv.${up.n}</b>` : ''}</p></div>
@@ -339,7 +349,7 @@ export function renderQuest() {
     const o = session.order, t = orderType(o), c = ctx();
     const res = t.checks.map(k => { let ok = false; try { ok = !!k.t(c); } catch (e) { /* */ } return { zh: k.zh, ok, bonus: k.bonus }; });
     res.push({ zh: `号型 ${o.sizeId}`, ok: c.sizeId === o.sizeId && c.gender === o.gender });
-    html = `<div class="qh">${avatarSVG(o.seed, o.gender, 44)}<div><b>${esc(o.name)}</b>${isRush(o) ? stamp('急', '急单', 'rush') : ''}<small>${esc(t.occasion)} · ${money(o.pay)}</small></div></div><p class="say">“${linkify(t.say)}”</p><ul class="chk">${res.map(li).join('')}</ul>
+    html = `<div class="qh">${avatarSVG(o.seed, o.gender, 44)}<div><b>${esc(o.name)}</b>${isRush(o) ? stamp('急', '急单', 'rush') : ''}${o.fine ? stamp('精', '精工单', 'fine') : ''}<small>${esc(t.occasion)} · ${money(o.pay)}</small></div></div><p class="say">“${linkify(t.say)}”</p><ul class="chk">${res.map(li).join('')}</ul>
       <div class="qa"><button data-q="drop">放弃</button><button data-q="vault" title="用以前做好的纸样直接交付">从仓库选</button><button class="pri" data-q="deliver">交付成衣</button></div>`;
   } else if (session.mode === 'career' && session.careerId) {
     const st = careerStatus(session.careerId, ctx());

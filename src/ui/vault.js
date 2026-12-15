@@ -37,6 +37,8 @@ export async function storeDesign(name) {
   try { await tx('readwrite', s => s.put(rec)); await refresh(); X.toast(`已存入纸样仓库：${rec.name}`); return rec; }
   catch (e) { console.error(e); X.toast('存入失败：浏览器存储空间不足'); return null; }
 }
+/** 直接存一条记录（放码、立裁生成的纸样用） */
+export async function putVault(rec) { await tx('readwrite', s => s.put(rec)); await refresh(); return rec; }
 async function remove(id) { await tx('readwrite', s => s.delete(id)); await refresh(); }
 async function rename(id, name) { const r = vault.find(v => v.id === id); if (!r) return; r.name = name; await tx('readwrite', s => s.put(r)); await refresh(); }
 
@@ -53,7 +55,7 @@ export async function openVault() {
     return `<div class="vc" data-v="${v.id}">
       <div class="vimg">${v.img ? `<img src="${v.img}" alt="">` : ''}${v.svg ? `<span class="vsvg">${v.svg}</span>` : ''}</div>
       <div class="vt"><b class="vn">${esc(v.name)}</b>
-        <small>${esc(g ? g.zh : v.garmentId)} · ${esc(f.zh)} · ${v.gender === 'male' ? '男' : '女'} ${esc(v.sizeId)} · ${esc(SYSTEMS.find(s => s.id === v.system)?.short || '')}${v.edited ? ' · 手改过' : ''}</small>
+        <small>${esc(g ? g.zh : v.garmentId)} · ${esc(f.zh)} · ${v.gender === 'male' ? '男' : '女'} ${esc(v.sizeId)} · ${esc(SYSTEMS.find(s => s.id === v.system)?.short || '')}${v.graded ? ' · 放码' : v.draped ? ' · 立裁' : v.edited ? ' · 手改过' : ''}</small>
         <small>${new Date(v.date).toLocaleDateString('zh-CN')}${o ? (sizeOk ? ' · <span class="ok">号型一致</span>' : ' · <span class="bad">号型不同</span>') : ''}</small></div>
       <div class="va">${o ? `<button class="pri" data-vs="${v.id}">提交给 ${esc(o.name)}</button>` : ''}<button data-vo="${v.id}">打开编辑</button><button data-vr="${v.id}">改名</button><button data-vd="${v.id}" class="del">删除</button></div></div>`;
   };

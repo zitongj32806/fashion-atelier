@@ -25,7 +25,11 @@ const SYSTEM_NAMES = Object.fromEntries(SYSTEMS.map(s => [s.id, s.zh]));
 import { visited } from './game/travel.js';
 import { fitCheck, fixEdge, fixCap } from './sim/fitcheck.js';
 import { initGlossary } from './ui/glossary.js';
-import { initVault, openVault, storeDesign } from './ui/vault.js';
+import { initVault, openVault, storeDesign, putVault } from './ui/vault.js';
+import { openGrading } from './ui/grading.js';
+import { openTechPack } from './ui/techpack.js';
+import { openDrape } from './drape/workbench.js';
+import { loadJsPDF } from './export/render.js';
 import { openCity, openStation } from './ui/townui.js';
 
 const $ = s => document.querySelector(s);
@@ -526,6 +530,7 @@ function applyFix(it) {
 let last = performance.now(), idle = 0;
 function tick(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (document.getElementById('drapeWB')) { requestAnimationFrame(tick); return; } // 立裁工作台打开时，工作室暂停
   let moved = false;
   if (G && !paused && !document.hidden && !G.sim.settled) {
     const t0 = performance.now();
@@ -602,6 +607,22 @@ function bindUI() {
   $('#mImport').onclick = () => $('#bImport').click();
   $('#mExport').onclick = () => $('#bExport').click();
   $('#mShop').onclick = () => openShop();
+  // ---- 立裁工作台 · 放码 · 工艺单 ----
+  const extra = {
+    dlg, closeDlg, toast, openVault: () => openVault(), putVault, getBody: () => body, loadJsPDF, download,
+    snapshot: () => viewer.snapshot(200),
+    vaultLoad: (v, g) => api.vaultLoad(v, g),
+    async shots() { // 正面、背面各一张
+      const cam = viewer.camera.position.clone(), tg = viewer.controls.target.clone(), out = [];
+      try { viewer.frame(); for (const a of [0, 180]) { viewer.setView(a); out.push(viewer.snapshot(720)); } }
+      finally { viewer.camera.position.copy(cam); viewer.controls.target.copy(tg); viewer.controls.update(); }
+      return out;
+    },
+  };
+  const goDrape = () => { if (mapOpen) closeMap(); openDrape(extra); };
+  $('#bDrape').onclick = goDrape; $('#mDrape').onclick = goDrape;
+  $('#mGrade').onclick = () => { if (!state.pieces.length) { toast('还没有纸样可以放码'); return; } openGrading(extra); };
+  $('#mTech').onclick = () => { if (!state.pieces.length) { toast('还没有纸样'); return; } openTechPack(extra); };
   // 触屏：首次提示长按抓布料
   if (isTouch) setTimeout(() => { try { if (!localStorage.getItem('atelier.touchHint')) { localStorage.setItem('atelier.touchHint', '1'); toast('3D 里单指旋转、双指缩放；在衣服上长按就能抓起布料拖动'); } } catch (_) {} }, 2500);
   initGlossary({ ...api, showTab: openSideTab, toast, openShop, openCity, openStation });

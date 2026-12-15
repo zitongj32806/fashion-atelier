@@ -237,3 +237,67 @@ a.term{text-decoration-color:var(--red)!important}
 @media (max-width:700px){.mgpick{grid-template-columns:1fr}.mgcard{min-height:0;flex-direction:row;gap:10px;text-align:left}}
 .trendhit{background:var(--fiber),#efe0bf!important;border:1px dashed rgba(38,50,74,.28)!important;color:var(--ink)!important;border-radius:3px!important}
 @media (max-height:520px){.mgdlg .mgc{max-height:58vh;width:auto;align-self:center}.mgpedal{position:absolute;right:10px;bottom:10px;min-width:120px}}
+
+/* ---------- 做工：新小游戏、技能、精工单 ---------- */
+.order .fine{position:absolute;right:62px;top:10px;width:52px;height:52px;color:#2f5d8a;transform:rotate(-10deg);pointer-events:none}
+.quest .fine{display:inline-block;width:34px;height:34px;vertical-align:middle;margin-left:4px;color:#2f5d8a}
+.mgcard .mgneed{font-style:normal;font-size:11px;color:#2f5d8a;font-family:var(--fHand)}
+.mgbtn{align-self:center;min-height:40px;padding:6px 18px!important;font-size:15px}
+.mg .mgbtn+.mgbtn{margin-top:-2px}
+.mgsteam{touch-action:none;user-select:none;-webkit-user-select:none}
+.skd{margin:6px 0 2px}.skd summary{cursor:pointer;font-family:var(--fHand);font-size:16px;color:var(--ink)}
+.skills{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 14px;margin-top:8px}
+.sk{display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:6px;font-size:13px}
+.sk b{font-family:var(--fSerif)}.sk .lv{font-family:var(--fHand);color:var(--red);font-size:15px}
+.skbar{height:6px;border-radius:3px;background:rgba(38,50,74,.12);overflow:hidden}.skbar i{display:block;height:100%;background:var(--ink)}
+.mgres .lvup{margin:0;font-family:var(--fHand);font-size:18px;color:var(--red)}
+@media (max-width:700px){.skills{grid-template-columns:repeat(2,1fr)}}
+
+/* ---------- 立裁工作台 ---------- */
+.dwb{position:fixed;inset:0;z-index:150;display:flex;flex-direction:column;background:var(--fiber),var(--dots) 0 0/12px 12px,#efe3c9;animation:paperIn .3s ease-out}
+.dwbar{display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px dashed rgba(38,50,74,.3);background:#f2e8d2}
+.dwbar b{font-family:var(--fSerif);font-size:20px;color:var(--ink)}
+.dwbar .en{font-family:"Playfair Display",serif;font-style:italic;opacity:.6}
+.dwsteps{display:flex;gap:6px;margin-left:12px;flex-wrap:wrap}
+.dwsteps i{font-style:normal;font-family:var(--fHand);font-size:16px;padding:2px 10px;border-radius:12px;color:rgba(38,50,74,.55);border:1px dashed rgba(38,50,74,.25)}
+.dwsteps i.on{color:var(--chalk);background:var(--ink);border-color:var(--ink)}
+.dwsteps i.ok{color:var(--ink);border-style:solid}
+.dwbar .x{margin-left:auto;min-width:40px}
+.dwmain{flex:1;display:flex;min-height:0}
+.dwview{flex:1;position:relative;min-width:0}
+.dwview canvas{width:100%!important;height:100%!important;display:block;touch-action:none}
+.dwhint{position:absolute;left:12px;top:12px;max-width:60%;padding:8px 12px;background:rgba(242,232,210,.94);border:1px dashed rgba(38,50,74,.35);font-family:var(--fHand);font-size:17px;color:var(--ink);pointer-events:none}
+.dwhint[hidden]{display:none}
+.dwside{width:340px;max-width:42vw;overflow:auto;padding:12px 16px 20px;background:var(--fiber),#f4ecda;border-left:1px dashed rgba(38,50,74,.3)}
+.dwside h3{font-family:var(--fSerif);margin:10px 0 6px;color:var(--ink)}
+.dwpanels{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dwpanel{display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 6px!important;min-height:110px;text-align:center}
+.dwpanel img{width:100%;height:64px;object-fit:cover;border-radius:2px}
+.dwpanel .ic{font-size:34px;line-height:1;opacity:.5}
+.dwpanel small{font-size:11px;opacity:.75;line-height:1.3}
+.dwpanel.done{outline:2px solid var(--ink)}
+.dwsave{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.dwsave button{flex:1}
+.dwtools{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
+.dwtools button{min-height:42px;font-size:15px}
+.dwtip{font-family:var(--fHand);font-size:16px;color:var(--ink);margin:4px 0 8px}
+.dwrow{display:flex;gap:6px;flex-wrap:wrap}.dwrow button{flex:1;min-height:36px}
+.dwsnap{display:flex;gap:6px;align-items:center;font-size:13px}
+.dwflat{width:100%;max-height:52vh;background:#fffdf7;border:1px solid var(--kraftD);margin:6px 0}
+.dwplan{display:flex;flex-wrap:wrap}
+@media (max-width:900px),(max-height:520px){.dwside{width:280px}.dwsteps{display:none}.dwtools button{min-height:36px;font-size:13px}}
+
+/* ---------- 放码 ---------- */
+.gwrap{display:grid;grid-template-columns:minmax(240px,1fr) 1.2fr;gap:16px;align-items:start}
+.glist{display:flex;flex-direction:column;gap:6px}
+.gsz{display:grid;grid-template-columns:auto 38px 72px 1fr;align-items:center;gap:8px;padding:6px 10px;border:1px dashed rgba(38,50,74,.25);border-radius:3px;background:rgba(255,255,255,.35);font-size:14px}
+.gsz b{font-family:var(--fSerif)}.gsz small{font-size:12px;opacity:.75}.gsz em{grid-column:2/-1;font-style:normal;color:var(--red);font-family:var(--fHand)}
+.gsz.cur{border-style:solid;border-color:var(--ink)}
+.gnest{background:#fffdf7;border:1px solid var(--kraftD);padding:8px}
+.gnh{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.gnest .nest{width:100%;height:46vh}
+@media (max-width:760px){.gwrap{grid-template-columns:1fr}.gnest .nest{height:32vh}}
+
+/* ---------- 工艺单 ---------- */
+.tppages{display:flex;gap:14px;overflow:auto;padding:6px 2px 10px}
+.tppages img{height:58vh;box-shadow:0 4px 16px rgba(40,30,15,.25);background:#fff}
+.tpopt{display:flex;gap:6px;align-items:center;font-size:14px}
