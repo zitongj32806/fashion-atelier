@@ -418,6 +418,7 @@ function boot() {
   if (window.innerWidth < 860 || isPhone) state.physics.spacing = Math.max(state.physics.spacing, 3.2);
   viewer = new Viewer3D($('#c3d'));
   editor = new Editor2D($('#c2d'), edApi);
+  speedUpZoom(editor);
   rebuildBody();
   if (!restored || !state.pieces.length) { newGarment(state.garmentId); setGarmentFabricDefault(state.garmentId); }
   makeThumbs();
@@ -528,6 +529,28 @@ function applyFix(it) {
 }
 
 let last = performance.now(), idle = 0;
+/** 2D 打版区放大更快、更跟手：只改缩放的操作手感，纸样显示和数据都不动 */
+function speedUpZoom(ed) {
+  let raf = 0;
+  const flush = () => { raf = 0; ed.render(); };
+  const apply = (X, Y, k) => {
+    const v = ed.view, s0 = v.s, s1 = Math.max(0.4, Math.min(40, s0 * k));
+    v.tx = X - (X - v.tx) * s1 / s0; v.ty = Y - (Y - v.ty) * s1 / s0; v.s = s1;
+    if (!raf) raf = requestAnimationFrame(flush);   // 每帧最多重画一次，不会越缩越卡
+  };
+  // 双指捏合（手机 / iPad）：手指张开多少，放大得更多一些
+  ed.zoomAt = (X, Y, k) => apply(X, Y, Math.pow(k, 1.8));
+  // 滚轮 / 触控板：在编辑器自己的处理之前接管
+  ed.svg.addEventListener('wheel', e => {
+    e.preventDefault(); e.stopImmediatePropagation();
+    ed.userView = true;
+    const [X, Y] = ed.evXY(e);
+    let dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+    // 触控板捏合会带 ctrlKey，数值很小，放大系数要大得多；鼠标滚轮一格约放大 35%
+    const k = e.ctrlKey ? Math.exp(-dy * 0.03) : Math.exp(-Math.sign(dy) * Math.min(Math.abs(dy), 200) * 0.003);
+    apply(X, Y, k);
+  }, { passive: false, capture: true });
+}
 function tick(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (document.getElementById('drapeWB')) { requestAnimationFrame(tick); return; } // 立裁工作台打开时，工作室暂停
