@@ -731,7 +731,7 @@ boot();
 if ('serviceWorker' in navigator && location.protocol === 'https:' && window.top === window && !/claude\.ai|claudeusercontent/.test(location.hostname)) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
   // 网站更新后，开着的页面还是旧版：隔一会儿看一下 version.json，有新版就在左下角提示刷新
-  const BUILD = '2026-12-16a';
+  const BUILD = '2026-12-16b';
   let shown = false;
   const check = () => {
     if (shown || document.hidden) return;

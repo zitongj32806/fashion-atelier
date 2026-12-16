@@ -18,6 +18,7 @@ import { maxPixelRatio } from '../ui/device.js';
 import * as sfx from '../ui/sfx.js';
 import { truePattern, detectSeams, patternMarks } from './flatten.js';
 import { makeClothCollision } from './volume.js';
+import { DEMOS, INTRO, wizardSteps, TEMPLATES } from './easy.js';
 import { buildSupports, defaultSupports, hasSupports, PAD_TYPES, CRIN_TYPES, bodyKey } from '../sim/supports.js';
 import { PLANS, ADDONS, panelSpec, DRAPE_LESSONS } from './panels.js';
 import { listProjects, getProject, putProject, deleteProject, newId, f32ToB64, b64ToF32, projectFile, parseProjectFile } from './store.js';
@@ -25,6 +26,13 @@ import { listProjects, getProject, putProject, deleteProject, newId, f32ToB64, b
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SPACING = 1.8;
 const TRY_FABRICS = [['muslin', '坯布'], ['satin', '缎面'], ['crepe', '双绉'], ['chiffon', '雪纺'], ['wool', '羊毛呢'], ['denim', '牛仔'], ['jersey', '针织']];
+const TOOLS = [['drag', '✋ 拖布', '拖动坯布，把它绕到人台侧面、后面。拖别针头可以挪动别针。'], ['pin', '📍 别针', '点一下别针：靠近人台就别到人台上；布被拉开、悬在空中时就别在空中（橙色针）。点针头拔掉。'],
+  ['tack', '🧷 布别布', '依次点两处布，把它们别在一起（不别到人台上）：捏出鼓包、固定翻折、做垂坠。离得远会慢慢拉过去。'], ['fold', '↩ 翻折', '依次点：折线的两端、要翻过去的那一边。端点点在布边附近 = 一直折到布边；点在布中间 = 折到那里为止（比如驳头的翻折止点）。'],
+  ['twist', '🌀 扭转', '按住布左右拖动，把这一小块布扭转；松手后自动用针别住。'],
+  ['smooth', '〰 抚平', '在布上来回抹，让坯布贴住人台（或垫棉、裙撑）'], ['dart', '◁ 捏省', '依次点：省道一边、另一边、省尖'],
+  ['pleat', '▥ 褶裥', '依次点：褶的一边、另一边、压线止点'], ['gather', '≋ 抽褶', '依次点抽褶的两端，这一段会收拢起皱'], ['chalk', '✎ 划粉', '沿想要的轮廓一点一点点，回到起点就闭合'], ['notch', '▾ 剪口', '在划粉线上点对位记号'],
+  ['tape', '▬ 标记带', '在人台上点出你自己的款式线，划粉可以吸附上去'], ['measure', '📏 软尺', '点两个点，量直线距离和布上的长度']];
+const TOOLS_ZH = Object.fromEntries(TOOLS.map(([k, zh]) => [k, zh]));
 const when = t => { const d = (Date.now() - t) / 1000; return d < 60 ? '刚刚' : d < 3600 ? Math.round(d / 60) + ' 分钟前' : d < 86400 ? Math.round(d / 3600) + ' 小时前' : new Date(t).toLocaleDateString('zh-CN'); };
 
 export async function openDrape(X, opts = {}) {
@@ -33,8 +41,11 @@ export async function openDrape(X, opts = {}) {
   root.innerHTML = `
     <div class="dwbar"><b>立裁工作台</b><small class="en">Draping</small><span class="dwproj" id="dwProjName"></span>
       <span class="dwsteps"><i data-s="0">① 选布块</i><i data-s="1">② 披布 · 别针</i><i data-s="2">③ 划粉</i><i data-s="3">④ 取下展平</i></span>
-      <span class="dwsaved" id="dwSaved"></span><button class="x" id="dwClose" aria-label="关闭">✕</button></div>
-    <div class="dwmain"><div class="dwview" id="dwView"><div class="dwhint" id="dwHint" hidden></div><div class="dwlesson" id="dwLesson" hidden></div></div><aside class="dwside" id="dwSide"></aside></div>`;
+      <span class="dwsaved" id="dwSaved"></span>
+      <span class="dwmode" title="新手模式：一步一步来，每步只有要用的工具，还能让系统帮你做；专业模式：全部工具"><button data-mode="easy">新手</button><button data-mode="pro">专业</button></span>
+      <button class="dwq" id="dwIntroBtn" title="立裁怎么玩">？</button><button class="x" id="dwClose" aria-label="关闭">✕</button></div>
+    <div class="dwmain"><div class="dwview" id="dwView"><div class="dwhint" id="dwHint" hidden></div><div class="dwlesson" id="dwLesson" hidden></div><div class="dwdemo" id="dwDemo" hidden></div></div><aside class="dwside" id="dwSide"></aside></div>
+    <div class="dwintro" id="dwIntro" hidden></div>`;
   document.body.appendChild(root);
   sfx.paper();
 
@@ -222,8 +233,12 @@ export async function openDrape(X, opts = {}) {
     rebuildSew(); paintTex();
     view.classList.toggle('back', P.side === 'back');
     frameCam();
+    S.wz = null; S.wzUsed = false; if (saved) S.anchorN = ps.anchorN ?? 3;
     S.screen = 'drape'; setStep(S.tool === 'chalk' || S.tool === 'notch' ? 2 : 1); renderSide();
-    if (!saved) {
+    if (!saved && easy()) {
+      if (S.proj.auto && ['front', 'back', 'skirtF', 'skirtB'].includes(pid)) autoPrepare(pid);
+      else { setHint('跟着右边的步骤一步一步来。每一步都可以点「✨ 帮我…」，让系统先做一遍给你看。'); setTimeout(() => { if (S.panel && S.panel.id === pid) setHint(''); }, 9000); }
+    } else if (!saved) {
       setHint(P.zone === 'body' ? '坯布已经沿中线别好、大致包在人台上了。<br>用<b>抚平</b>和<b>别针</b>让它贴住人台，余量用<b>捏省</b>、<b>褶裥</b>或<b>抽褶</b>处理；<br>然后换<b>划粉</b>沿轮廓点一圈，最后「剪下、取下展平」。' : esc(P.tip));
       setTimeout(() => { if (S.panel && S.panel.id === pid && !S.proj?.lesson) setHint(''); }, 9000);
     } else setHint('');
@@ -291,7 +306,7 @@ export async function openDrape(X, opts = {}) {
       if (P.id === 'cowl' || P.anchor) ys = ys.filter(y => y < lm.yBust + 2);
     }
     for (const y of ys) { const v = nearV(a, y); if (v < 0) continue; const p = [sim.pos[v * 3], sim.pos[v * 3 + 1], sim.pos[v * 3 + 2]]; addPin(v, surfaceAt(p[0], p[1], p[2], 0.6), null, true); }
-    S.history = [];
+    S.history = []; S.anchorN = S.pins.size; if (S.ps) S.ps.anchorN = S.anchorN;
   }
   const uvOf = c => { const I = S.I; let x = 0, y = 0; for (let k = 0; k < 3; k++) { x += I.xy[c.tri[k] * 2] * c.w[k]; y += I.xy[c.tri[k] * 2 + 1] * c.w[k]; } return [x, y]; };
   const posOf = c => { const p = S.G.sim.pos; const o = [0, 0, 0]; for (let k = 0; k < 3; k++) for (let d = 0; d < 3; d++) o[d] += p[c.tri[k] * 3 + d] * c.w[k]; return o; };
@@ -816,17 +831,232 @@ export async function openDrape(X, opts = {}) {
     if (st.every(s => s.ok) && !S.proj.lessonDone) { S.proj.lessonDone = true; saveSoon(); sfx.thunk(); X.toast && X.toast(`立裁课「${L.zh}」完成！作品已经是一个立裁项目，可以继续做成衣服。`); X.onLessonDone && X.onLessonDone(L.id); }
   }
 
+
+  // ---------- 新手模式：分步向导、帮我做、示范动画、第一次的图示 ----------
+  const LS = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } return null; };
+  S.mode = LS('atelier.drapeMode') || 'easy';
+  const easy = () => S.mode === 'easy' && !(S.proj && S.proj.lesson);
+  const markMode = () => root.querySelectorAll('.dwmode button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
+  root.querySelectorAll('.dwmode button').forEach(b => b.onclick = () => { S.mode = b.dataset.mode; LS('atelier.drapeMode', S.mode); markMode(); demoEl.hidden = true; renderSide(); });
+  markMode();
+  const sleepF = n => new Promise(r => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+
+  const introEl = root.querySelector('#dwIntro');
+  function showIntro(i = 0) {
+    const c = INTRO[i]; introEl.hidden = false;
+    introEl.innerHTML = `<div class="dwintroc"><div class="dwintroimg">${c.svg}</div><h2>${c.title}</h2><p>${c.text}</p>
+      <div class="dwintrod">${INTRO.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="actions">${i ? '<button id="inPrev">上一张</button>' : '<button id="inSkip">跳过</button>'}<button class="pri" id="inNext">${i < INTRO.length - 1 ? '下一张' : '开始立裁'}</button></div></div>`;
+    const done = () => { introEl.hidden = true; LS('atelier.drapeIntro', '1'); };
+    introEl.querySelector('#inNext').onclick = () => { if (i < INTRO.length - 1) showIntro(i + 1); else done(); };
+    const pv = introEl.querySelector('#inPrev'); if (pv) pv.onclick = () => showIntro(i - 1);
+    const sk = introEl.querySelector('#inSkip'); if (sk) sk.onclick = done;
+  }
+  root.querySelector('#dwIntroBtn').onclick = () => showIntro(0);
+
+  const demoEl = root.querySelector('#dwDemo'); let demoT = 0;
+  /** 第一次用某个工具时放几秒示范动画；点「?」随时再看 */
+  function showDemo(tool, force) {
+    const d = DEMOS[tool]; if (!d) return;
+    let seen = []; try { seen = JSON.parse(LS('atelier.drapeDemos') || '[]'); } catch (e) { /* 忽略 */ }
+    if (!force && (seen.includes(tool) || !easy())) return;
+    if (!seen.includes(tool)) { seen.push(tool); LS('atelier.drapeDemos', JSON.stringify(seen)); }
+    demoEl.hidden = false;
+    demoEl.innerHTML = `<div class="dwdemoimg">${d.svg}</div><div class="dwdemot"><b>${d.zh} · 怎么用</b><p>${d.text}</p><button id="dmOk">知道了</button></div>`;
+    demoEl.querySelector('#dmOk').onclick = () => { demoEl.hidden = true; };
+    clearTimeout(demoT); demoT = setTimeout(() => { demoEl.hidden = true; }, 10000);
+  }
+
+  function wzMetrics() {
+    const m = lessonMetrics(); m.extraPins = S.pins.size - (S.anchorN || 0);
+    // 「贴合」只看真正穿在身上的那一块（中线到侧缝、肩线到胸围 / 腰到臀），外面多出来的布不算
+    const P = S.panel; m.fitW = m.fitTop;
+    if (S.G && P.zone === 'body') {
+      const I = S.I, p3 = S.G.sim.pos, skirt = P.id.startsWith('skirt'), uMax = skirt ? (M.Hp || M.B) / 4 : M.B / 4, y0 = skirt ? lm.yHip : lm.yBust - 3, y1 = skirt ? lm.yWaist - 1 : lm.ySP - 2, a = P.anchor || 0;
+      let n = 0, ok = 0; for (let v = 0; v < I.nV; v++) { const u = Math.abs(I.xy[v * 2] - a), y = I.xy[v * 2 + 1]; if (u < 0.5 || u > uMax || y < y0 || y > y1) continue; n++; if (sdfAll(p3[v * 3], p3[v * 3 + 1], p3[v * 3 + 2]) < 1.6) ok++; }
+      m.fitW = n ? ok / n : 1;
+    }
+    return m;
+  }
+  function renderWizard() {
+    const P = S.panel, ps = S.ps, W = wizardSteps(P);
+    const m = wzMetrics(), done = W.map(w => !!w.done(m));
+    if (S.wz == null) { const f = done.findIndex((d, i) => !d && !W[i].optional); S.wz = f < 0 ? W.length - 1 : f; }
+    if (S.wz >= W.length || S.wz < 0) S.wz = 0;
+    const st = W[S.wz], last = st.key === 'take';
+    if (st.tools.length && !st.tools.includes(S.tool)) { S.tool = st.tools[0]; S.pend = null; }
+    setStep(st.key === 'chalk' ? 2 : last ? 3 : 1);
+    side.innerHTML = `<div class="dwrow"><button id="dwList">← 布块</button></div><h3>${esc(P.zh)}${ps.bias ? ' <small>斜裁</small>' : ''}</h3>
+      <ol class="wzsteps">${W.map((w, i) => `<li data-wz="${i}" class="${i === S.wz ? 'on' : ''} ${done[i] ? 'ok' : ''}">${done[i] ? '✓ ' : ''}${w.short}</li>`).join('')}</ol>
+      <div class="wzcard"><h4>${st.zh}</h4><p>${st.tip}</p>
+        ${st.tools.length ? `<div class="wztools">${st.tools.map((k, i) => `<span class="wzt"><button data-tool="${k}" class="${S.tool === k ? 'on' : ''} ${i === 0 && !done[S.wz] && !S.wzUsed ? 'glow' : ''}">${TOOLS_ZH[k]}</button><button class="wzq" data-demo="${k}" title="看示范动画">?</button></span>`).join('')}</div>` : ''}
+        ${st.key === 'chalk' && ps.chalk.length ? `<p class="note">已点 ${ps.chalk.length} 个点${ps.closed ? ' · <b>已闭合</b>' : ''} <button id="dwClearChalk" class="mini">清空重画</button></p>` : ''}
+        ${st.help ? `<button id="wzHelp" class="wzhelp">✨ ${st.help}</button>` : ''}
+        <p class="wzstate ${done[S.wz] ? 'ok' : ''}" id="wzState">${done[S.wz] ? (last ? '✓ 已经取下' : '✓ 这一步可以了，点「下一步」') : st.need}</p>
+      </div>
+      <div class="wznav"><button id="wzPrev" ${S.wz ? '' : 'disabled'}>← 上一步</button><button id="wzNext" class="pri ${done[S.wz] || (last && ps.closed) ? 'glow' : ''}" ${last && !ps.closed ? 'disabled' : ''}>${last ? '✂ 剪下、取下展平' : '下一步 →'}</button></div>
+      <div class="dwrow"><button id="dwUndo" ${S.history.length ? '' : 'disabled'}>撤销</button><button id="dwReset">重新披</button></div>
+      <p class="note">想用翻折、布别布、垫棉裙撑等更多工具，点右上角切到「专业」。</p>`;
+    const q = id => side.querySelector(id);
+    side.querySelectorAll('[data-wz]').forEach(b => b.onclick = () => { S.wz = +b.dataset.wz; S.wzUsed = false; S.pend = null; renderSide(); });
+    side.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { S.tool = b.dataset.tool; S.pend = null; S.wzUsed = true; setHint(''); showDemo(S.tool); renderSide(); });
+    side.querySelectorAll('[data-demo]').forEach(b => b.onclick = () => showDemo(b.dataset.demo, true));
+    if (q('#dwClearChalk')) q('#dwClearChalk').onclick = () => { ps.chalk = []; ps.closed = false; S.trimmed = false; paintTex(); renderSide(); saveSoon(); };
+    if (q('#wzHelp')) q('#wzHelp').onclick = async e => { e.target.disabled = true; e.target.textContent = '正在帮你做…'; try { await HELP[st.key](); } finally { renderSide(); } };
+    q('#wzPrev').onclick = () => { S.wz--; S.wzUsed = false; S.pend = null; renderSide(); };
+    q('#wzNext').onclick = () => { if (last) return takeOff(); S.wz++; S.wzUsed = false; S.pend = null; setHint(''); renderSide(); const n = wizardSteps(P)[S.wz]; if (n && n.tools[0]) showDemo(n.tools[0]); };
+    q('#dwUndo').onclick = undo;
+    q('#dwReset').onclick = () => { Object.assign(ps, { pos: null, pins: [], darts: [], pleats: [], gathers: [], tacks: [], folds: [], notches: [], chalk: [], closed: false, started: false }); S.wz = 0; loadPanel(P.id); };
+    q('#dwList').onclick = () => { saveSoon(true); disposeMuslin(); S.panel = null; S.ps = null; S.screen = 'panels'; renderSide(); };
+  }
+  /** 每隔一会儿刷新向导里「这一步做好了没有」（不整页重画） */
+  function wizardTick() {
+    if (!easy() || S.screen !== 'drape' || !S.G || !side.querySelector('.wzcard')) return;
+    const W = wizardSteps(S.panel), m = wzMetrics(), st = W[S.wz] || W[0], ok = !!st.done(m), last = st.key === 'take';
+    const el = side.querySelector('#wzState'); if (el) { el.textContent = ok ? (last ? '✓ 已经取下' : '✓ 这一步可以了，点「下一步」') : st.need; el.classList.toggle('ok', ok); }
+    const nx = side.querySelector('#wzNext'); if (nx) { nx.classList.toggle('glow', ok || (last && S.ps.closed)); if (last) nx.disabled = !S.ps.closed; }
+    side.querySelectorAll('.wzsteps li').forEach((li, i) => { const d = !!W[i].done(m); li.classList.toggle('ok', d); li.textContent = (d ? '✓ ' : '') + W[i].short; });
+    const ud = side.querySelector('#dwUndo'); if (ud) ud.disabled = !S.history.length;
+  }
+
+  // 「帮我做」：按人台上的标志点自动别针、抚平、捏省、划粉（像老师示范一遍）
+  const rxAt = y => body.torsoAt(Math.min(body.y1 - 0.5, Math.max(body.y0 + 0.5, y))).rx;
+  /** 腰部要捏掉的量（一个省最多这么多，多的留给侧缝） */
+  function excessOf(P) {
+    const B4 = M.B / 4, W4 = M.W / 4, H4 = (M.Hp || M.B) / 4;
+    if (P.id.startsWith('skirt')) return Math.min(P.side === 'back' ? 3.5 : 3, Math.max(1, H4 - W4 - 1));
+    return Math.min(P.side === 'back' ? 3 : 4.5, Math.max(1.5, B4 - W4 - 0.5));
+  }
+  function pinAt(u, v, tgt) { const k = nearV(u, v); if (k < 0 || S.pins.has(k)) return; addPin(k, surfaceAt(tgt[0], tgt[1], tgt[2], 0.6)); }
+  function helpPins() {
+    const P = S.panel, ex = excessOf(P), W4 = M.W / 4;
+    if (P.id.startsWith('skirt')) {
+      const H4 = (M.Hp || M.B) / 4;
+      pinAt(H4 + 1, lm.yHip, [rxAt(lm.yHip) + 0.7, lm.yHip, 0]);
+      pinAt(W4 + 1 + ex, lm.yWaist - 0.5, [rxAt(lm.yWaist) + 0.7, lm.yWaist - 0.5, 0]);
+    } else {
+      const B4 = M.B / 4, S2 = M.S / 2, N6 = M.N / 6;
+      pinAt(N6 + 0.8, lm.yNeck + 1.5, [M.N / 6.3 + 0.6, lm.yNeck + 2.6, 0]);
+      pinAt(S2 - 0.5, lm.ySP + 0.6, [S2 - 0.8, lm.ySP + 0.9, 0]);
+      pinAt(B4 + 1.5, lm.yArmpit - 3, [rxAt(lm.yArmpit - 4) + 0.7, lm.yArmpit - 3, 0]);
+      pinAt(W4 + 1 + ex, lm.yWaist + 1, [rxAt(lm.yWaist) + 0.7, lm.yWaist + 1, 0]);
+    }
+    S.G.sim.wake(); saveSoon(); sfx.pin();
+  }
+  async function helpSmooth() {
+    const sim = S.G.sim, I = S.I, yRef = S.panel.id.startsWith('skirt') ? lm.yHip : S.panel.zone === 'body' ? lm.yBust - 3 : -1e9;
+    for (let r = 0; r < 5; r++) {
+      for (let k = 0; k < 10; k++) for (let v = r % 5; v < sim.n; v += 5) { if (I.xy[v * 2 + 1] < yRef) continue; smoothAt({ x: sim.pos[v * 3], y: sim.pos[v * 3 + 1], z: sim.pos[v * 3 + 2] }); }
+      sim.wake(); await sleepF(12);
+    }
+    saveSoon();
+  }
+  function helpDart() {
+    const P = S.panel, ex = excessOf(P), skirt = P.id.startsWith('skirt'), back = P.side === 'back';
+    const xc = skirt ? (M.W / 4) * (back ? 0.5 : 0.45) : back ? lm.bpX - 0.5 : lm.bpX, y = lm.yWaist;
+    const apex = skirt ? lm.yWaist - (back ? 13 : 9) : back ? lm.yBust + 1 : lm.yBust - 2.5;
+    const A = atUV(xc - ex / 2, y), B = atUV(xc + ex / 2, y), C = atUV(xc, apex); if (!A || !B || !C) return;
+    addFold('dart', A, B, C); sfx.pin();
+  }
+  /** 布上离 3D 点最近的位置（重心坐标） */
+  function fabricAt(p, exp) {
+    // 3D 上离这个点近（4 cm 内），并且在布上的位置接近预期的那一处——避免选到皱起来、折过来的多余布
+    const P = S.G.sim.pos, T = S.I.mesh.tris, xy = S.I.xy; let best = null, bd = 1e9;
+    for (let t = 0; t < T.length; t += 3) {
+      const a = T[t], b = T[t + 1], c = T[t + 2];
+      const ax = P[a * 3], ay = P[a * 3 + 1], az = P[a * 3 + 2];
+      if (Math.abs(ax - p[0]) > 6 || Math.abs(ay - p[1]) > 6 || Math.abs(az - p[2]) > 6) continue;
+      const w = closestBary(p, P, a, b, c), x = ax * w[0] + P[b * 3] * w[1] + P[c * 3] * w[2], y = ay * w[0] + P[b * 3 + 1] * w[1] + P[c * 3 + 1] * w[2], z = az * w[0] + P[b * 3 + 2] * w[1] + P[c * 3 + 2] * w[2];
+      const d = Math.hypot(x - p[0], y - p[1], z - p[2]); if (d > 4.5) continue;
+      let sc = d;
+      if (exp) { const u = xy[a * 2] * w[0] + xy[b * 2] * w[1] + xy[c * 2] * w[2], v = xy[a * 2 + 1] * w[0] + xy[b * 2 + 1] * w[1] + xy[c * 2 + 1] * w[2]; sc += 0.6 * Math.hypot(u - exp[0], v - exp[1]); }
+      if (sc < bd) { bd = sc; best = { tri: [a, b, c], w }; }
+    }
+    return best;
+  }
+  function closestBary(p, P, a, b, c) { // 点到三角形最近点（Ericson）
+    const A = [P[a * 3], P[a * 3 + 1], P[a * 3 + 2]], B = [P[b * 3], P[b * 3 + 1], P[b * 3 + 2]], C = [P[c * 3], P[c * 3 + 1], P[c * 3 + 2]];
+    const sub = (u, v) => [u[0] - v[0], u[1] - v[1], u[2] - v[2]], dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    const ab = sub(B, A), ac = sub(C, A), ap = sub(p, A), d1 = dot(ab, ap), d2 = dot(ac, ap); if (d1 <= 0 && d2 <= 0) return [1, 0, 0];
+    const bp = sub(p, B), d3 = dot(ab, bp), d4 = dot(ac, bp); if (d3 >= 0 && d4 <= d3) return [0, 1, 0];
+    const vc = d1 * d4 - d3 * d2; if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); return [1 - v, v, 0]; }
+    const cp = sub(p, C), d5 = dot(ab, cp), d6 = dot(ac, cp); if (d6 >= 0 && d5 <= d6) return [0, 0, 1];
+    const vb = d5 * d2 - d1 * d6; if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return [1 - w, 0, w]; }
+    const va = d3 * d6 - d5 * d4; if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return [0, 1 - w, w]; }
+    const den = 1 / (va + vb + vc), v = vb * den, w = vc * den; return [1 - v - w, v, w];
+  }
+  /** 沿人台标记带的位置画轮廓：领口 → 肩线 → 袖窿 → 侧缝 → 腰线（裙子：腰线 → 侧缝 → 下摆） */
+  function helpChalk() {
+    const P = S.panel, back = P.side === 'back', sz = back ? -1 : 1, skirt = P.id.startsWith('skirt');
+    const T = y => body.torsoAt(Math.min(body.y1 - 0.5, Math.max(body.y0 + 0.5, y)));
+    const rz = s => back ? s.rzB : s.rzF, on = (x, y, z) => surfaceAt(x, y, z, 0);
+    const pts = [], exp = [], W4 = M.W / 4, B4 = M.B / 4, ex = excessOf(P), lerp = (a, b, t) => a + (b - a) * t;
+    // 每个点：人台上的位置 + 它在坯布上大概的位置（坯布是按「离中线多远、多高」铺的，和「帮我别针」用的是同一套）
+    if (skirt) {
+      const uW = W4 + 1 + ex, H4 = (M.Hp || M.B) / 4 + 1;
+      for (let k = 0; k <= 6; k++) { const t = k / 6, th = t * Math.PI / 2, s = T(lm.yWaist); pts.push(on(s.rx * Math.sin(th), lm.yWaist, sz * rz(s) * Math.cos(th))); exp.push([uW * t, lm.yWaist]); }
+      for (let k = 1; k <= 4; k++) { const t = k / 4, y = lm.yWaist - (lm.yWaist - lm.yHip) * t; pts.push(on(rxAt(y), y, 0)); exp.push([lerp(uW, H4, t), y]); }
+    } else {
+      const yCN = back ? lm.yNeck - 1.5 : lm.yNeck - 6.5, nx = M.N / 6.3 + 0.3, yNS = lm.yNeck + 2, uN = M.N / 6 + 0.8, uS = M.S / 2 - 0.5, uA = B4 + 1.5, uW = W4 + 1 + ex;
+      for (let k = 0; k <= 6; k++) { const a = k / 6 * Math.PI / 2, x = nx * Math.sin(a), y = yCN + (yNS - yCN) * (1 - Math.cos(a)), s = T(y); pts.push(on(x, y, sz * rz(s) * Math.cos(a) * 1.2)); exp.push([uN * Math.sin(a), lerp(yCN, lm.yNeck + 1.5, 1 - Math.cos(a))]); }
+      const S2 = M.S / 2 - 1; for (let k = 1; k <= 4; k++) { const t = k / 4; pts.push(on(nx + (S2 - nx) * t, yNS + (lm.ySP + 0.5 - yNS) * t + 1.5, 0)); exp.push([lerp(uN, uS, t), lerp(lm.yNeck + 1.5, lm.ySP + 0.6, t)]); }
+      const yAp = lm.yArmpit - 2, rxA = rxAt(yAp), bow = back ? 2 : 3.5;
+      for (let k = 1; k <= 6; k++) { const t = k / 6, y = lm.ySP - (lm.ySP - yAp) * Math.pow(t, 1.2), x = S2 + (rxA - S2) * t - bow * Math.sin(Math.PI * t), s = T(y); pts.push(on(x, y, sz * rz(s) * 0.6 * Math.sin(Math.PI * t))); exp.push([lerp(uS, uA, t) - bow * Math.sin(Math.PI * t), y]); }
+      for (let k = 1; k <= 4; k++) { const t = k / 4, y = yAp - (yAp - lm.yWaist) * t; pts.push(on(rxAt(y), y, 0)); exp.push([lerp(uA, uW, t), y]); }
+      for (let k = 1; k <= 6; k++) { const t = k / 6, th = (1 - t) * Math.PI / 2, s = T(lm.yWaist); pts.push(on(s.rx * Math.sin(th), lm.yWaist, sz * rz(s) * Math.cos(th))); exp.push([uW * (1 - t), lm.yWaist]); }
+    }
+    // 选到的位置离预期太远（多半是皱起来的布）就用预期位置；再去掉来回折返的尖角
+    let chalk = pts.map((p, i) => { const c = fabricAt(p, exp[i]); if (c) { const u = uvOf(c); if (Math.hypot(u[0] - exp[i][0], u[1] - exp[i][1]) < 2.5) return c; } return atUV(exp[i][0], exp[i][1]); }).filter(Boolean);
+    // 把这些点在布上顺一顺（领口、肩点、腋下、腰侧这些转角不动），线条就不会一抖一抖
+    { const corner = new Set(skirt ? [0, 6, 10] : [0, 6, 10, 16, 20, 26]); let U = chalk.map(uvOf);
+      for (let pass = 0; pass < 3; pass++) U = U.map((u, i) => corner.has(i) || i === 0 || i === U.length - 1 ? u : [(U[i - 1][0] + 2 * u[0] + U[i + 1][0]) / 4, (U[i - 1][1] + 2 * u[1] + U[i + 1][1]) / 4]);
+      if (U.length === pts.length) chalk = U.map(u => atUV(u[0], u[1])).filter(Boolean); }
+    for (let pass = 0; pass < 2; pass++) chalk = chalk.filter((c, i, arr) => { if (i === 0 || i === arr.length - 1) return true; const a = uvOf(arr[i - 1]), b = uvOf(c), d = uvOf(arr[i + 1]); const v1 = [b[0] - a[0], b[1] - a[1]], v2 = [d[0] - b[0], d[1] - b[1]], l1 = Math.hypot(...v1), l2 = Math.hypot(...v2); if (l1 < 0.3 || l2 < 0.3) return l1 >= 0.3; return (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2) > -0.6; });
+    if (skirt && chalk.length) { // 臀围以下：布自然垂下，按布上的位置画侧缝和下摆（A 字微微放开）
+      const last = uvOf(chalk[chalk.length - 1]), yHem = S.box.v[0] + 4;
+      for (const [u, v] of [[last[0] + 2, (last[1] + yHem) / 2], [last[0] + 4, yHem], [last[0] / 2, yHem], [0, yHem]]) { const c = atUV(u, v); if (c) chalk.push(c); }
+    }
+    if (chalk.length < 3) { setHint('布还没盖到要划粉的地方：先把布别好、抚平，再点「帮我划粉」。'); return; }
+    S.ps.chalk = chalk; S.ps.closed = true; S.trimmed = false; S.snapped = Math.max(S.snapped || 0, 3);
+    paintTex(); saveSoon(); sfx.paper();
+  }
+  const HELP = { pin: async () => helpPins(), smooth: helpSmooth, dart: async () => helpDart(), chalk: async () => helpChalk(), take: async () => {} };
+  /** 「从现成款式开始」：第一次打开一块布时，先帮你别针、抚平、捏省，你从划粉开始调整 */
+  async function autoPrepare(pid) {
+    setHint('正在帮你把坯布披好、别好…'); await sleepF(30); if (!S.panel || S.panel.id !== pid) return;
+    helpPins(); await sleepF(45); if (!S.panel || S.panel.id !== pid) return;
+    await helpSmooth(); if (!S.panel || S.panel.id !== pid) return;
+    if (S.panel.zone === 'body') helpDart();
+    await sleepF(20); if (!S.panel || S.panel.id !== pid) return;
+    S.history = []; S.wz = wizardSteps(S.panel).findIndex(w => w.key === 'chalk');
+    setHint('前面几步已经帮你做好了（点右边上面的步骤可以回去调整，拖一拖、补一针都行）。<br>现在<b>划粉</b>：沿黑色标记带点一圈，或者点「✨ 帮我划粉」。');
+    renderSide();
+  }
+
   // ---------- 侧栏 ----------
   function renderSide() {
     root.querySelector('#dwProjName').textContent = S.proj ? '· ' + S.proj.name : '';
     if (S.screen === 'projects' || !S.proj) return renderProjects();
     if (S.screen === 'panels' || !S.panel) return renderPanels();
     if (S.screen === 'flat' && S.flat) return renderFlat();
-    return renderTools();
+    return easy() ? renderWizard() : renderTools();
   }
   async function renderProjects() {
     setStep(-1); setHint(''); lessonEl.hidden = true;
     const list = await listProjects();
+    if (easy()) {
+      side.innerHTML = `<h3>开始立裁</h3><p class="note">选一个款式：系统先帮你把坯布披好、别好、捏好省，你跟着步骤调整、划粉、取下就行。</p>
+        <div class="dwtpl">${TEMPLATES.map(t => `<button class="dwtplc" data-tpl="${t.plan}">${t.svg}<b>${t.zh}</b><small>${t.sub}</small></button>`).join('')}</div>
+        ${list.length ? `<h3>接着做</h3><div class="dwprojs">${list.map(p => { const pl = PLANS[p.plan] || PLANS.bodice, ids = [...pl.panels, ...(p.addons || [])], done = ids.filter(id => p.panels?.[id]?.done).length; return `<div class="dwpj">${p.thumb ? `<img src="${p.thumb}" alt="">` : '<span class="ic">▭</span>'}<div class="dwpi"><b>${esc(p.name)}</b><small>${esc(pl.zh)} · 已取下 ${done}/${ids.length} 片</small><small>${when(p.updated)}</small></div><span class="dwpa"><button class="pri" data-open="${p.id}">继续</button><button data-del="${p.id}" class="del">删除</button></span></div>`; }).join('')}</div>` : ''}
+        <p class="note">公主线、垂坠领、不对称、自由披挂等更多款式，以及导入、导出、复制项目，在右上角「专业」模式里。</p>`;
+      side.querySelectorAll('[data-tpl]').forEach(b => b.onclick = () => newProject(b.dataset.tpl, { auto: true }));
+      side.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openProject(b.dataset.open));
+      side.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+        if (b.dataset.sure) { await deleteProject(b.dataset.del); renderProjects(); return; }
+        b.dataset.sure = '1'; b.textContent = '确定删除？'; b.classList.add('warn'); setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = '删除'; b.classList.remove('warn'); } }, 3000);
+      });
+      return;
+    }
     side.innerHTML = `<h3>我的立裁项目</h3>
       <div class="dwnew"><select id="dwPlan">${Object.entries(PLANS).map(([k, p]) => `<option value="${k}">${p.zh}</option>`).join('')}</select><button class="pri" id="dwNewBtn">新建项目</button></div>
       <p class="note">每一步都会自动保存，关掉再来可以接着做。新项目的人台用工作室当前的号型 ${esc(state.sizeId)}。</p>
@@ -848,7 +1078,9 @@ export async function openDrape(X, opts = {}) {
   async function newProject(plan, extra = {}) {
     const n = (await listProjects()).filter(p => p.plan === plan).length + 1;
     const p = { id: newId(), name: `${PLANS[plan].zh} ${n}`, plan, created: Date.now(), updated: Date.now(), gender: state.gender, M: { ...state.M }, sizeId: state.sizeId, panels: {}, addons: [], tapes: [], ...extra };
-    await putProject(p); await openProject(p.id, true); return p;
+    await putProject(p); await openProject(p.id, true);
+    if (extra.auto && easy()) loadPanel(PLANS[plan].panels[0]);   // 现成款式：直接从第一块布开始
+    return p;
   }
   async function openProject(id, fresh) {
     const p = await getProject(id); if (!p) return;
@@ -863,18 +1095,20 @@ export async function openDrape(X, opts = {}) {
   function renderPanels() {
     setStep(0); lessonTick(true);
     const p = S.proj, plan = planOf(), ids = panelIds();
+    const ez = easy(), nextId = ids.find(id => !(p.panels[id] && p.panels[id].done));
     const card = id => { const P = panelSpec(id, lm, M, M.H), ps = p.panels[id], d = ps && ps.done;
       const st = d ? `已取下${ps.versions && ps.versions.length > 1 ? ` · ${ps.versions.length} 个版本` : ''}${d.synced ? ' · 已同步工作室修改' : ''}` : ps && ps.started ? '披到一半，点继续' : `${Math.round(P.u[1] - P.u[0])} × ${Math.round(P.v[1] - P.v[0])} cm 坯布${P.fold ? ' · 对折' : ''}${(ps ? ps.bias : P.bias) ? ' · 斜裁' : ''}`;
       return `<div class="dwpanel ${d ? 'done' : ''}">${d && d.img ? `<img src="${d.img}" alt="">` : '<span class="ic">▭</span>'}<b>${P.zh}</b><small>${st}</small>
-        <span class="dwpa"><button class="pri" data-panel="${id}">${d ? '重新披' : ps && ps.started ? '继续披' : '开始披'}</button>${d ? `<button data-redrape="${id}">用纸样再披</button><button data-vers="${id}">版本</button>` : ''}${!d && !(ps && ps.started) && P.zone === 'body' ? `<label class="dwbias"><input type="checkbox" data-bias="${id}" ${(ps ? ps.bias : P.bias) ? 'checked' : ''}> 斜裁</label>` : ''}${ps && ps.pos ? `<label class="dwbias" title="披别的布块时，这块布留在人台上，新布会盖在它外面"><input type="checkbox" data-layer="${id}" ${ps.layer ? 'checked' : ''}> 留在人台上当下层</label>` : ''}</span></div>`; };
+        <span class="dwpa"><button class="pri ${ez && id === nextId ? 'glow' : ''}" data-panel="${id}">${d ? '重新披' : ps && ps.started ? '继续披' : '开始披'}</button>${ez ? '' : d ? `<button data-redrape="${id}">用纸样再披</button><button data-vers="${id}">版本</button>` : ''}${!ez && !d && !(ps && ps.started) && P.zone === 'body' ? `<label class="dwbias"><input type="checkbox" data-bias="${id}" ${(ps ? ps.bias : P.bias) ? 'checked' : ''}> 斜裁</label>` : ''}${!ez && ps && ps.pos ? `<label class="dwbias" title="披别的布块时，这块布留在人台上，新布会盖在它外面"><input type="checkbox" data-layer="${id}" ${ps.layer ? 'checked' : ''}> 留在人台上当下层</label>` : ''}</span></div>`; };
     const nDone = ids.filter(id => p.panels[id] && p.panels[id].done).length;
     side.innerHTML = `<div class="dwrow"><button id="dwBackList">← 项目列表</button></div>
       <h3>${esc(p.name)} <small>${esc(plan.zh)}</small></h3>
+      ${ez ? `<p class="note">按顺序把每块布披好、取下（${nDone}/${ids.length}）；全部取下后点「存进并打开缝合」，就能在工作室看到缝好的衣服。</p>` : ''}
       <div class="dwpanels">${ids.map(card).join('')}</div>
-      <div class="dwrow">${ADDONS.filter(a => !p.addons.includes(a)).map(a => `<button data-add="${a}">＋ ${a === 'sleeve' ? '袖子' : '领子'}</button>`).join('')}${p.addons.map(a => `<button data-rm="${a}" class="del">－ ${a === 'sleeve' ? '袖子' : '领子'}</button>`).join('')}</div>
+      ${ez ? '' : `<div class="dwrow">${ADDONS.filter(a => !p.addons.includes(a)).map(a => `<button data-add="${a}">＋ ${a === 'sleeve' ? '袖子' : '领子'}</button>`).join('')}${p.addons.map(a => `<button data-rm="${a}" class="del">－ ${a === 'sleeve' ? '袖子' : '领子'}</button>`).join('')}</div>
       ${p.pieceMap ? `<div class="dwrow"><button id="dwSync" title="在工作室 2D 里改过版之后，把改动拿回来">从工作室同步改过的纸样</button></div>` : ''}
-      ${supHTML()}
-      <div class="dwsave"><button id="dwSave" ${nDone ? '' : 'disabled'}>存进纸样仓库</button><button id="dwSaveOpen" class="pri" ${nDone ? '' : 'disabled'}>存进并打开缝合</button></div>
+      ${supHTML()}`}
+      <div class="dwsave"><button id="dwSave" ${nDone ? '' : 'disabled'}>存进纸样仓库</button><button id="dwSaveOpen" class="pri ${ez && nDone === ids.length ? 'glow' : ''}" ${nDone ? '' : 'disabled'}>存进并打开缝合</button></div>
       <p class="note">存进去时会按布块在人台上贴合的位置，自动找出肩缝、侧缝、腰缝、后中缝、袖窿、袖底缝、领口。${p.vaultId ? '这个项目已经存过一份，再存时会问你覆盖还是另存。' : ''}</p>`;
     side.querySelector('#dwBackList').onclick = () => { S.screen = 'projects'; S.proj = null; refreshSupports(); layerGroup.clear(); renderSide(); };
     side.querySelectorAll('[data-panel]').forEach(b => b.onclick = () => { const id = b.dataset.panel, ps = p.panels[id]; if (ps && ps.done) Object.assign(ps, { pos: null, pins: [], darts: [], pleats: [], gathers: [], tacks: [], folds: [], notches: [], chalk: [], closed: false, shape: null, started: false }); loadPanel(id); });
@@ -926,12 +1160,7 @@ export async function openDrape(X, opts = {}) {
     if (q('#dwCrFl')) q('#dwCrFl').oninput = e => { sup.crin.flare = +e.target.value; e.target.nextElementSibling.textContent = sup.crin.flare + ' cm'; apply(); };
   }
   function renderTools() {
-    const T = [['drag', '✋ 拖布', '拖动坯布，把它绕到人台侧面、后面。拖别针头可以挪动别针。'], ['pin', '📍 别针', '点一下别针：靠近人台就别到人台上；布被拉开、悬在空中时就别在空中（橙色针）。点针头拔掉。'],
-      ['tack', '🧷 布别布', '依次点两处布，把它们别在一起（不别到人台上）：捏出鼓包、固定翻折、做垂坠。离得远会慢慢拉过去。'], ['fold', '↩ 翻折', '依次点：折线的两端、要翻过去的那一边。端点点在布边附近 = 一直折到布边；点在布中间 = 折到那里为止（比如驳头的翻折止点）。'],
-      ['twist', '🌀 扭转', '按住布左右拖动，把这一小块布扭转；松手后自动用针别住。'],
-      ['smooth', '〰 抚平', '在布上来回抹，让坯布贴住人台（或垫棉、裙撑）'], ['dart', '◁ 捏省', '依次点：省道一边、另一边、省尖'],
-      ['pleat', '▥ 褶裥', '依次点：褶的一边、另一边、压线止点'], ['gather', '≋ 抽褶', '依次点抽褶的两端，这一段会收拢起皱'], ['chalk', '✎ 划粉', '沿想要的轮廓一点一点点，回到起点就闭合'], ['notch', '▾ 剪口', '在划粉线上点对位记号'],
-      ['tape', '▬ 标记带', '在人台上点出你自己的款式线，划粉可以吸附上去'], ['measure', '📏 软尺', '点两个点，量直线距离和布上的长度']];
+    const T = TOOLS;
     const ps = S.ps, P = S.panel;
     if (!T.some(t => t[0] === S.tool)) S.tool = 'drag';
     side.innerHTML = `<div class="dwrow"><button id="dwList">← 布块</button></div><h3>${esc(P.zh)}${ps.bias ? ' <small>斜裁</small>' : ''}</h3><p class="note">${esc(P.tip)}</p>
@@ -1017,7 +1246,7 @@ export async function openDrape(X, opts = {}) {
   }
 
   // ---------- 循环 ----------
-  let raf = 0, alive = true, lastSave = 0, lastLesson = 0;
+  let raf = 0, alive = true, lastSave = 0, lastLesson = 0, lastWz = 0;
   const loop = () => {
     if (!alive) return;
     if (S.G) {
@@ -1032,6 +1261,7 @@ export async function openDrape(X, opts = {}) {
       const t = performance.now();
       if (moving && t - lastSave > 4000) { lastSave = t; saveSoon(); }
       if (t - lastLesson > 1000) { lastLesson = t; lessonTick(); }
+      if (t - lastWz > 600) { lastWz = t; wizardTick(); }
     }
     controls.update(); renderer.render(scene, camera);
     raf = requestAnimationFrame(loop);
@@ -1054,11 +1284,12 @@ export async function openDrape(X, opts = {}) {
     await newProject(L.plan, { name: `立裁课 · ${L.zh}`, lesson: L.id, addons: L.addon ? [L.panel] : [] });
     loadPanel(L.panel); setHint(esc(L.intro)); lessonTick(true);
   } else { S.screen = 'projects'; renderSide(); }
+  if (!opts.lesson && !LS('atelier.drapeIntro')) showIntro(0);   // 第一次打开：3 张图讲清楚立裁是什么
 
   // 测试与调试用
   root._dbg = { S, loadPanel, addPin, addFold, addGather, takeOff, keepPiece, save, wrap, newProject, openProject, redrapeFromDone, syncFromStudio, lessonMetrics, saveNow: () => saveSoon(true),
     pickUV: atUV, chalkUV: (u, v) => { const c = atUV(u, v); S.ps.chalk.push(c); paintTex(); renderSide(); }, close: () => { S.ps.closed = true; paintTex(); renderSide(); },
     smoothAll: () => { const sim = S.G.sim; for (let k = 0; k < 40; k++) for (let v = 0; v < sim.n; v += 7) smoothAt({ x: sim.pos[v * 3], y: sim.pos[v * 3 + 1], z: sim.pos[v * 3 + 2] }); },
-    exit: close, setTool: t => { S.tool = t; renderSide(); }, addTack, doFold, placePin, refreshSupports, buildLayers, sdfAll, gradAll, undo, posOf, uvOf, get fm() { return fm; }, get coll() { return S.coll; }, get body() { return body; }, get lm() { return lm; }, get M() { return M; }, camera, renderer };
+    exit: close, setTool: t => { S.tool = t; renderSide(); }, helpPins, helpSmooth, helpDart, helpChalk, renderWizard, showDemo, showIntro, setMode: m => { S.mode = m; markMode(); renderSide(); }, wzMetrics, addTack, doFold, placePin, refreshSupports, buildLayers, sdfAll, gradAll, undo, posOf, uvOf, get fm() { return fm; }, get coll() { return S.coll; }, get body() { return body; }, get lm() { return lm; }, get M() { return M; }, camera, renderer };
   return root;
 }
