@@ -60,14 +60,15 @@ export async function openDrape(X, opts = {}) {
   const formGroup = new THREE.Group(), tapeGroup = new THREE.Group(), pinGroup = new THREE.Group(), fxGroup = new THREE.Group(), supGroup = new THREE.Group(), layerGroup = new THREE.Group(), tackGroup = new THREE.Group();
   scene.add(formGroup, tapeGroup, pinGroup, fxGroup, supGroup, layerGroup, tackGroup);
   let body = null, lm = null, fm = null, formMesh = null, M = null, gender = null, stdTapePts = [], tapePts = [];
+  let fmA = null, fmN = null, meshA = null, meshN = null;   // 带手臂 / 不带手臂的人台
   function setForm(M2, g2) {
     if (body && M && JSON.stringify(M) === JSON.stringify(M2) && gender === g2) return;
     M = { ...M2 }; gender = g2;
     formGroup.clear();
-    body = createBody(M, gender); lm = body.lm; fm = buildFormMesh(body, 0.9);
+    body = createBody(M, gender); lm = body.lm; fm = fmA = buildFormMesh(body, 0.9); fmN = null; meshN = null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(fm.positions, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(fm.normals, 3)); geo.setIndex(new THREE.BufferAttribute(fm.indices, 1));
-    formMesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#dccbb0', roughness: 0.9 })); formGroup.add(formMesh);
+    formMesh = meshA = new THREE.Mesh(geo, formMat); formGroup.add(formMesh); S.armsOn = true;
     const tapeMat = new THREE.MeshStandardMaterial({ color: '#2a2224', roughness: 0.75 });
     const tapes = formTapes(body, fm.sdf, fm.grad);
     for (const t of tapes) { const curve = new THREE.CatmullRomCurve3(t.pts.map(p => new THREE.Vector3(p[0], p[1], p[2])), t.closed, 'centripetal'); formGroup.add(new THREE.Mesh(new THREE.TubeGeometry(curve, t.pts.length * 3, 0.16, 6, t.closed), tapeMat)); }
@@ -79,6 +80,25 @@ export async function openDrape(X, opts = {}) {
   let SUP = buildSupports(null);
   const sdfAll = (x, y, z) => SUP.any ? Math.min(fm.sdf(x, y, z), SUP.sdf(x, y, z)) : fm.sdf(x, y, z);
   const gradAll = (x, y, z) => SUP.any && SUP.sdf(x, y, z) < fm.sdf(x, y, z) ? SUP.grad(x, y, z) : fm.grad(x, y, z);
+  const formMat = new THREE.MeshStandardMaterial({ color: '#dccbb0', roughness: 0.9 });
+  /** 不带手臂的人台：布直接碰人台的距离场（不会被手臂卡住、扯长） */
+  function noArmCollide(p, i, margin, nn) {
+    const x = p[i], y = p[i + 1], z = p[i + 2], d = fmN.sdf(x, y, z); if (d >= margin) return false;
+    const g = fmN.grad(x, y, z), k = margin - d; p[i] += g[0] * k; p[i + 1] += g[1] * k; p[i + 2] += g[2] * k;
+    nn[0] = g[0]; nn[1] = g[1]; nn[2] = g[2]; nn[3] = k; return true;
+  }
+  const baseCollide = () => S.armsOn ? body.collide : noArmCollide;
+  /** 装上 / 取下手臂：真实的立裁人台没有手臂，披衣身时手臂会把布卡住；做袖子时再装上 */
+  function useArms(on) {
+    if (!on && !fmN) {
+      fmN = buildFormMesh(body, 0.9, { arms: false });
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(fmN.positions, 3)); g.setAttribute('normal', new THREE.BufferAttribute(fmN.normals, 3)); g.setIndex(new THREE.BufferAttribute(fmN.indices, 1));
+      meshN = new THREE.Mesh(g, formMat); formGroup.add(meshN);
+    }
+    S.armsOn = !!on; fm = on ? fmA : fmN; formMesh = on ? meshA : meshN;
+    meshA.visible = !!on; if (meshN) meshN.visible = !on;
+    if (S.G) { S.G.sim.collider = SUP.collide(baseCollide()); S.G.sim.wake(); }
+  }
   function surfaceAt(x, y, z, off) {
     for (let it = 0; it < 8; it++) { const d = sdfAll(x, y, z), g = gradAll(x, y, z); x -= g[0] * d; y -= g[1] * d; z -= g[2] * d; }
     const g = gradAll(x, y, z); return [x + g[0] * off, y + g[1] * off, z + g[2] * off, g];
@@ -98,7 +118,7 @@ export async function openDrape(X, opts = {}) {
         for (let i = 4; i <= NY; i += 6) { const pts = []; for (let a = 0; a <= NA; a++) { const k = (i * (NA + 1) + a) * 3; pts.push(new THREE.Vector3(pos[k], pos[k + 1], pos[k + 2])); } supGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), hoopMat)); }
       }
     }
-    if (S.G) { S.G.sim.collider = SUP.collide(body.collide); S.G.sim.wake(); }
+    if (S.G) { S.G.sim.collider = SUP.collide(baseCollide()); S.G.sim.wake(); }
   }
   const userTapeMat = new THREE.MeshStandardMaterial({ color: '#b2322e', roughness: 0.6 });
   const densify = t => { const o = []; for (let i = 0; i + 1 < t.length; i++) { const a = t[i], b = t[i + 1], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]))); for (let k = 0; k < n; k++) o.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, a[2] + (b[2] - a[2]) * k / n]); } if (t.length) o.push(t[t.length - 1]); return o; };
@@ -169,12 +189,13 @@ export async function openDrape(X, opts = {}) {
     const sim = G.sim, I = S.I;
     sim.sewDone = true; sim.time = 1;
     simParams();
-    // 碰撞：人台 + 支撑物；布碰布（折叠、叠层不穿过去）
-    sim.collider = SUP.collide(body.collide);
+    // 碰撞：人台 + 支撑物；布碰布（折叠、叠层不穿过去）。做衣身时人台默认不装手臂
+    useArms(P.zone === 'arm' ? true : !!S.proj.armsOn);
+    sim.collider = SUP.collide(baseCollide());
     S.nbr = Array.from({ length: I.nV }, () => []);
     { const st = sim.stretch.i; for (let k = 0; k < st.length; k += 2) { const a = st[k], b = st[k + 1]; if (a < I.nV && b < I.nV) { S.nbr[a].push(b); S.nbr[b].push(a); } } }
     S.coll = makeClothCollision({ xy: I.xy, tris: I.mesh.tris, nV: I.nV, h: 0.32, uvSkip: SPACING * 2 });
-    let sub = 0; sim.post = (p, q, w) => { if ((sub++ & 1) === 0) S.coll.step(p, q, w); };   // 隔一个子步检测一次，手机上也流畅
+    let sub = 0; sim.post = (p, q, w) => { applyHandle(p, q); if ((sub++ & 1) === 0) S.coll.step(p, q, w); };   // 隔一个子步检测一次，手机上也流畅
     buildLayers(pid);
     S.pins = new Map(); S.pend = null; S.history = []; S.flat = null; S.trimmed = false; S.taken = false; S.snapped = 0; S.measure = []; fxGroup.clear();
     let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9; for (const p of outline) { u0 = Math.min(u0, p.x); u1 = Math.max(u1, p.x); v0 = Math.min(v0, p.y); v1 = Math.max(v1, p.y); }
@@ -394,6 +415,31 @@ export async function openDrape(X, opts = {}) {
   const pickForm = e => { setRay(e); const h = ray.intersectObject(formMesh, false)[0]; return h ? h.point : null; };
   const nearestV = c => { let bi = c.tri[0], bw = -1; c.tri.forEach((v, k) => { if (c.w[k] > bw) { bw = c.w[k]; bi = v; } }); return bi; };
   let drag = null, smoothing = null, twist = null;
+  /** 和这些点相连的布边（拉伸约束的下标），用来看布被拉得多紧 */
+  function edgesOf(set) { const st = S.G.sim.stretch.i, out = []; for (let k = 0, c = 0; k < st.length; k += 2, c++) if (set.has(st[k]) || set.has(st[k + 1])) out.push(c); return out; }
+  function strainOf(edges) { const sim = S.G.sim, I = sim.stretch.i, R = sim.stretch.r, P = sim.pos; let m = 0; for (const c of edges) { const a = I[c * 2] * 3, b = I[c * 2 + 1] * 3; const d = Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]) / (R[c] || 1); if (d > m) m = d; } return m; }
+  const strainLim = () => (S.ps && S.ps.bias ? 1.22 : 1.12);
+  /** 每个子步：把捏住的布往手的位置拉（软的，不是硬拽） */
+  function applyHandle(p, q) {
+    const d = drag; if (!d || d.pin || !d.target || !d.gain) return;
+    const t = d.target, w = S.G.sim.w;
+    for (const g of d.grabbed) {
+      if (!w[g.v]) continue; const j = g.v * 3, k = 0.32 * g.wt * d.gain;
+      const mx = (t.x + g.ox - p[j]) * k, my = (t.y + g.oy - p[j + 1]) * k, mz = (t.z + g.oz - p[j + 2]) * k;
+      p[j] += mx; p[j + 1] += my; p[j + 2] += mz; q[j] += mx * 0.7; q[j + 1] += my * 0.7; q[j + 2] += mz * 0.7;
+    }
+  }
+  /** 每帧：布被拉得太紧就松手一点；拖别针时别针一点点跟过去，拉不动就停下 */
+  function dragFrame() {
+    const d = drag; if (!d) return;
+    const lim = strainLim(), st = strainOf(d.edges);
+    if (!d.pin) { d.gain = st > lim + 0.08 ? 0 : st > lim ? 0.35 : 1; return; }
+    const r = d.pin, cur = r.pos, t = d.target, dx = t.x - cur[0], dy = t.y - cur[1], dz = t.z - cur[2], L = Math.hypot(dx, dy, dz); if (L < 0.01) return;
+    const f = Math.min(1, 1.2 / L), nxt = [cur[0] + dx * f, cur[1] + dy * f, cur[2] + dz * f];
+    r.pos = nxt; holdPins();
+    if (strainOf(d.edges) > lim + 0.06 && st <= lim + 0.06) { r.pos = cur; holdPins(); }
+    r.obj.position.set(...r.pos); S.G.sim.wake();
+  }
   /** 屏幕上 1 像素在这个深度大约是多少 cm */
   const pxCm = p => { const r = el.getBoundingClientRect(); return 2 * camera.position.distanceTo(p) * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, r.height); };
   /** 别针：靠近人台（或垫棉、裙撑）就别到表面上；离得远就悬空别在布现在的位置 */
@@ -486,15 +532,15 @@ export async function openDrape(X, opts = {}) {
       for (const [pv, r] of S.pins) if (Math.hypot(r.pos[0] - c.point.x, r.pos[1] - c.point.y, r.pos[2] - c.point.z) < 1.8) {
         const n = new THREE.Vector3(); camera.getWorldDirection(n);
         const cp0 = new THREE.Vector3(...r.pos);
-        drag = { pin: r, pv, from: r.pos.slice(), plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, cp0), y0: e.clientY, cp: cp0, n: gradAll(...r.pos), k: pxCm(cp0) };
+        drag = { pin: r, pv, from: r.pos.slice(), target: cp0.clone(), edges: edgesOf(new Set(r.verts.map(n2 => n2.k))), plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, cp0), y0: e.clientY, cp: cp0, n: gradAll(...r.pos), k: pxCm(cp0) };
         controls.enabled = false; el.setPointerCapture(e.pointerId); return;
       }
-      const P = sim.pos, cp = c.point, R = 3.4, grabbed = [];
-      for (let v = 0; v < sim.n; v++) { if (sim.w[v] === 0) continue; const dx = P[v * 3] - cp.x, dy = P[v * 3 + 1] - cp.y, dz = P[v * 3 + 2] - cp.z; if (dx * dx + dy * dy + dz * dz < R * R) grabbed.push({ v, ox: dx, oy: dy, oz: dz }); }
+      // 像用手捏住布：中间捏得紧，边上松；布被拉紧（别针那头拽着）时手就拉不动了，不会把布扯成一根长条
+      const P = sim.pos, cp = c.point, R = 5, grabbed = [];
+      for (let v = 0; v < sim.n; v++) { if (sim.w[v] === 0) continue; const dx = P[v * 3] - cp.x, dy = P[v * 3 + 1] - cp.y, dz = P[v * 3 + 2] - cp.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz); if (d < R) grabbed.push({ v, ox: dx * 0.6, oy: dy * 0.6, oz: dz * 0.6, wt: Math.pow(1 - d / R, 1.5) }); }
       if (!grabbed.length) return;
-      for (const g of grabbed) sim.w[g.v] = 0;
       const n = new THREE.Vector3(); camera.getWorldDirection(n);
-      drag = { grabbed, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, cp), cv: nearestV(c), y0: e.clientY, cp: cp.clone(), n: gradAll(cp.x, cp.y, cp.z), k: pxCm(cp) };
+      drag = { grabbed, edges: edgesOf(new Set(grabbed.map(g => g.v))), gain: 1, target: cp.clone(), plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, cp), cv: nearestV(c), y0: e.clientY, cp: cp.clone(), n: gradAll(cp.x, cp.y, cp.z), k: pxCm(cp) };
       controls.enabled = false; el.setPointerCapture(e.pointerId); sim.wake();
     } else if (tool === 'pin') {
       for (const [pv, r] of S.pins) if (Math.hypot(r.pos[0] - c.point.x, r.pos[1] - c.point.y, r.pos[2] - c.point.z) < 1.6) { removePin(pv); sfx.tap(); renderSide(); saveSoon(); return; }
@@ -567,10 +613,7 @@ export async function openDrape(X, opts = {}) {
       const hp = new THREE.Vector3();
       if (S.pull) { const d = Math.max(-2, (drag.y0 - e.clientY) * drag.k); hp.set(drag.cp.x + drag.n[0] * d, drag.cp.y + drag.n[1] * d, drag.cp.z + drag.n[2] * d); }
       else if (!ray.ray.intersectPlane(drag.plane, hp)) return;
-      const sim = S.G.sim, P = sim.pos, Q = sim.prev;
-      if (drag.pin) { const r = drag.pin; r.pos = [hp.x, hp.y, hp.z]; r.obj.position.set(hp.x, hp.y, hp.z); holdPins(); sim.wake(); return; }
-      for (const g of drag.grabbed) { const j = g.v * 3; P[j] = Q[j] = hp.x + g.ox; P[j + 1] = Q[j + 1] = hp.y + g.oy; P[j + 2] = Q[j + 2] = hp.z + g.oz; }
-      sim.wake();
+      drag.target = hp; S.G.sim.wake();
     } else if (smoothing) { const hit = ray.intersectObject(S.mesh, false)[0]; if (hit) smoothAt(hit.point); }
   });
   const up = () => {
@@ -590,7 +633,6 @@ export async function openDrape(X, opts = {}) {
       const sim = S.G.sim, d = drag; drag = null;
       if (d.pin) { S.history.push({ t: 'pinmove', v: d.pv, from: d.from }); d.pin.air = sdfAll(...d.pin.pos) > 2.2; d.pin.obj.children[0].material = d.pin.air ? airMat : pinMat; holdPins(); sim.wake(); saveSoon(); renderSide(); }
       else {
-        for (const g of d.grabbed) sim.w[g.v] = 1;
         if (S.dragPin) { const P = sim.pos, v = d.cv; placePin(v, { x: P[v * 3], y: P[v * 3 + 1], z: P[v * 3 + 2] }); renderSide(); }
         holdPins(); sim.wake(); saveSoon();
       }
@@ -901,7 +943,7 @@ export async function openDrape(X, opts = {}) {
       ${S.tool === 'gather' ? `<label class="dwsnap">收拢到 <input type="range" id="dwGR" min="0.35" max="0.9" step="0.05" value="${S.gatherRatio}"> <span>${Math.round(S.gatherRatio * 100)}%</span></label>` : ''}
       ${S.tool === 'tape' ? `<p class="note">已点 ${S.tapeDraft.length} 个点 · 我的标记带 ${S.proj.tapes.length} 条</p><div class="dwrow"><button id="dwTapeDone" ${S.tapeDraft.length >= 2 ? '' : 'disabled'}>完成这条</button><button id="dwTapeClear" ${S.proj.tapes.length || S.tapeDraft.length ? '' : 'disabled'}>清除我的标记带</button></div>` : ''}
       <div class="dwrow"><button id="dwWrap" ${P.zone === 'body' ? '' : 'disabled'}>重新包到人台上</button><button id="dwUndo" ${S.history.length ? '' : 'disabled'}>撤销</button><button id="dwReset">重新披</button></div>
-      <div class="dwopts"><label><input type="checkbox" id="dwHeat" ${S.heat ? 'checked' : ''}> 松紧颜色</label><label><input type="checkbox" id="dwMirror" ${S.mirror ? 'checked' : ''} ${P.zone === 'body' && !P.single ? '' : 'disabled'}> 镜像预览</label>
+      <div class="dwopts"><label title="真实的立裁人台没有手臂；做袖子时会自动装上"><input type="checkbox" id="dwArms" ${S.armsOn ? 'checked' : ''} ${P.zone === 'arm' ? 'disabled' : ''}> 装上手臂</label><label><input type="checkbox" id="dwHeat" ${S.heat ? 'checked' : ''}> 松紧颜色</label><label><input type="checkbox" id="dwMirror" ${S.mirror ? 'checked' : ''} ${P.zone === 'body' && !P.single ? '' : 'disabled'}> 镜像预览</label>
         <label>试披 <select id="dwTry">${TRY_FABRICS.map(([id, zh]) => `<option value="${id}" ${S.tryFab === id ? 'selected' : ''}>${zh}</option>`).join('')}</select></label></div>
       ${S.heat ? '<p class="note"><span style="color:#c0392b">红</span> = 拉得太紧，<span style="color:#2f5d8a">蓝</span> = 余量太多（还要抚平、捏省）</p>' : ''}
       ${supHTML()}
@@ -925,6 +967,7 @@ export async function openDrape(X, opts = {}) {
     q('#dwList').onclick = () => { saveSoon(true); disposeMuslin(); S.panel = null; S.ps = null; S.screen = 'panels'; renderSide(); };
     q('#dwTake').onclick = takeOff;
     q('#dwWrap').onclick = () => { wrap(); saveSoon(); };
+    q('#dwArms').onchange = e => { S.proj.armsOn = e.target.checked; useArms(e.target.checked); saveSoon(); };
     q('#dwHeat').onchange = e => { S.heat = e.target.checked; if (!S.heat) resetColors(); renderSide(); };
     q('#dwMirror').onchange = e => { S.mirror = e.target.checked; S.mirrorMesh.visible = S.mirror; };
     q('#dwTry').onchange = e => { S.tryFab = e.target.value; simParams(); paintTex(); };
@@ -979,7 +1022,9 @@ export async function openDrape(X, opts = {}) {
     if (!alive) return;
     if (S.G) {
       const sim = S.G.sim, moving = sim.settled === false;
-      if (!drag && !twist && moving) { sim.step(1 / 60); holdPins(); }
+      // 拖布、扭转的时候布照样在模拟：整块布会跟着手走，不是只有捏住的那一小块被拉长
+      if (drag || twist) { dragFrame(); sim.wake(); }
+      if (moving || drag || twist) { sim.step(1 / 60); holdPins(); }
       if (S.tackAnim && S.tackAnim.length) { const r = sim.sew.r; let any = false; for (const t of S.tackAnim) if (t.r > 0.4 && r[t.idx] !== undefined) { t.r = Math.max(0.4, t.r - 0.5); r[t.idx] = t.r; any = true; } if (any) sim.wake(); }
       updateTacks();
       const pos = S.mesh.geometry.attributes.position; pos.array.set(sim.pos.subarray(0, S.I.nV * 3)); pos.needsUpdate = true; S.mesh.geometry.computeVertexNormals();

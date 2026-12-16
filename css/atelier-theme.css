@@ -382,3 +382,6 @@ body:has(#drapeWB) #toast{z-index:170}
 .dwsl{display:grid;grid-template-columns:62px minmax(0,1fr) auto;align-items:center;gap:8px;font-size:13px;color:var(--ink);margin:5px 0}
 .dwsl input[type=range]{width:100%}.dwsl span{min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
 .dwsl select{min-width:0}
+/* 有新版本的提示 */
+.updbar{position:fixed;left:14px;bottom:14px;z-index:300;padding:10px 16px;background:var(--paper,#f2e8d2);color:var(--ink);border:1px dashed var(--red,#a3282c);box-shadow:0 6px 18px rgba(0,0,0,.25);font:14px var(--fSans,sans-serif);cursor:pointer}
+.updbar b{color:var(--red,#a3282c)}

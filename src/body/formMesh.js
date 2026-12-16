@@ -4,7 +4,7 @@
 
 const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 
-export function makeFormSDF(body, withHead = false) {
+export function makeFormSDF(body, withHead = false, withArms = true) {
   const { torsoAt, y0, y1, H } = body;
   // 手：从手腕顺着手臂方向延伸的“手套”形
   const arms = body.arms.map(a => {
@@ -50,7 +50,7 @@ export function makeFormSDF(body, withHead = false) {
   return function sdf(x, y, z) {
     let d = sdTorso(x, y, z);
     d = smin(d, Math.min(sdChain(legs[0], x, y, z), sdChain(legs[1], x, y, z)), 3.2);
-    d = smin(d, Math.min(sdChain(arms[0], x, y, z), sdChain(arms[1], x, y, z)), 2.4);
+    if (withArms) d = smin(d, Math.min(sdChain(arms[0], x, y, z), sdChain(arms[1], x, y, z)), 2.4);
     if (withHead) d = smin(d, sdEll(head, x, y, z), 2.2);
     d = smin(d, Math.min(sdEll(feet[0], x, y, z), sdEll(feet[1], x, y, z)), 1.6);
     return d;
@@ -72,15 +72,17 @@ export function attachGrid(body, h = 0.9) {
   body.setGrid({ V, nx, ny, nz, min, h });
 }
 
-export function buildFormMesh(body, h = 0.9) {
-  const sdf = makeFormSDF(body, false);
+export function buildFormMesh(body, h = 0.9, opts = {}) {
+  // opts.arms === false：不带手臂的立裁人台（真实的立裁人台没有手臂，做袖子时才装上）；这种不改 body 的碰撞网格
+  const withArms = opts.arms !== false;
+  const sdf = makeFormSDF(body, false, withArms);
   const H = body.H;
   const reach = body.arms[0].pts[body.arms[0].pts.length - 1].x + 0.12 * H;
   const min = [-reach - 4, -1, -26], max = [reach + 4, body.y1 + 3, 28];
   const nx = Math.ceil((max[0] - min[0]) / h) + 1, ny = Math.ceil((max[1] - min[1]) / h) + 1, nz = Math.ceil((max[2] - min[2]) / h) + 1;
   const V = new Float32Array(nx * ny * nz);
   for (let k = 0; k < nz; k++) { const z = min[2] + k * h; for (let j = 0; j < ny; j++) { const y = min[1] + j * h; const row = nx * (j + ny * k); for (let i = 0; i < nx; i++) V[row + i] = sdf(min[0] + i * h, y, z); } }
-  if (body.setGrid) body.setGrid({ V, nx, ny, nz, min, h });
+  if (body.setGrid && withArms) body.setGrid({ V, nx, ny, nz, min, h });
   const idx = (i, j, k) => i + nx * (j + ny * k);
   const cx = nx - 1, cy = ny - 1;
   const cellV = new Int32Array(cx * cy * (nz - 1)).fill(-1);

@@ -730,6 +730,19 @@ boot();
 // 作为独立网站打开时启用离线缓存（在 Claude 预览或本地文件中不启用）
 if ('serviceWorker' in navigator && location.protocol === 'https:' && window.top === window && !/claude\.ai|claudeusercontent/.test(location.hostname)) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+  // 网站更新后，开着的页面还是旧版：隔一会儿看一下 version.json，有新版就在左下角提示刷新
+  const BUILD = '2026-12-16a';
+  let shown = false;
+  const check = () => {
+    if (shown || document.hidden) return;
+    fetch('./version.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(v => {
+      if (!v || !v.build || v.build === BUILD || shown) return;
+      shown = true;
+      const b = document.createElement('button'); b.className = 'updbar'; b.innerHTML = '裁梦工坊有新版本 · <b>点这里刷新</b>';
+      b.onclick = () => location.reload(); document.body.appendChild(b);
+    }).catch(() => {});
+  };
+  setInterval(check, 10 * 60 * 1000); document.addEventListener('visibilitychange', check); setTimeout(check, 15000);
 }
 
 // 顶栏自适应：纽扣数变多、等级名变长、窗口变窄时，次要按钮依次收进「⋯」菜单，按钮文字永不折行

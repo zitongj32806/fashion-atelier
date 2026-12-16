@@ -147,6 +147,7 @@ export function detectSeams(pieces, lm, tol = 3.0, rxAt = null) {
   const kindOf = (pts3) => {
     const a = pts3[0], b = pts3[pts3.length - 1], dy = Math.abs(b[1] - a[1]), dh = Math.hypot(b[0] - a[0], b[2] - a[2]);
     let ys = 0; for (const p of pts3) ys += p[1]; ys /= pts3.length;
+    if (ys > lm.ySP - 7 && dy < dh * 3) return 'shoulder';   // 在肩线高度、不是笔直往下的：肩缝（人台没装手臂时肩头会往下圆过去）
     if (dy > dh) { // 竖直的缝：在侧面是侧缝，在前后身上是公主线之类的分割缝
       if (!rxAt) return 'side';
       let r = 0; for (const p of pts3) r += Math.abs(p[0]) / Math.max(1, rxAt(p[1])); r /= pts3.length;

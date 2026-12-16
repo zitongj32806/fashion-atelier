@@ -23,14 +23,16 @@ export function buildSupports(cfg, body, sd) {
   const items = [];
   if (!hasSupports(cfg)) return { items, sdf: () => 1e9, grad: () => [0, 1, 0], any: false, collide: base => base };
   const lm = body.lm, M = body.M || {}, t = Math.max(0.5, Math.min(5, cfg.padT || 2));
-  const proj = projector(sd || body.sdBody);
+  const sdf0 = sd || body.sdBody, proj = projector(sdf0);
   const pads = cfg.pads || {};
-  const ell = (start, r) => { const c = proj(...start); items.push({ type: 'ell', c, r }); };
+  // 从外面沿固定方向「走」到人台表面（比如肩垫从正上方往下放），找不到再退回到最近点投影
+  const march = (st, dir) => { let [x, y, z] = st; for (let i = 0; i < 160; i++) { const d = sdf0(x, y, z); if (d < 0.05) return [x, y, z]; const k = Math.max(0.15, Math.min(2, d * 0.8)); x += dir[0] * k; y += dir[1] * k; z += dir[2] * k; } return proj(...st); };
+  const ell = (start, r, dir) => { const c = dir ? march(start, dir) : proj(...start); items.push({ type: 'ell', c, r }); };
   const S2 = (M.S || 38) / 2;
-  if (pads.shoulder) for (const s of [1, -1]) ell([s * (S2 - 4.5), lm.ySP + 12, 0], [6.5, t, 6]);
-  if (pads.bust) for (const s of [1, -1]) ell([s * lm.bpX, lm.yBust, 40], [6.5, 6.5, t]);
-  if (pads.hip) for (const s of [1, -1]) ell([s * 45, lm.yHip + 3, 0], [t * 1.1, 10, 9]);
-  if (pads.bustle) ell([0, lm.yHip + 6, -45], [13, 9, t * 2.4]);
+  if (pads.shoulder) for (const s of [1, -1]) ell([s * (S2 - 4.5), lm.ySP + 14, 0], [6.5, t, 6], [0, -1, 0]);
+  if (pads.bust) for (const s of [1, -1]) ell([s * lm.bpX, lm.yBust, 40], [4.8, 5.2, t], [0, 0, -1]);
+  if (pads.hip) for (const s of [1, -1]) ell([s * 45, lm.yHip + 3, 0], [t * 1.1, 9, 6], [-s, 0, 0]);
+  if (pads.bustle) ell([0, lm.yHip + 6, -45], [13, 9, t * 2.4], [0, 0, 1]);
   const cr = cfg.crin || {};
   if (cr.shape && cr.shape !== 'none') {
     const yTop = lm.yWaist - 1, len = Math.max(15, Math.min(110, cr.len || 62)), yBot = Math.max(2, yTop - len), fl = Math.max(0, Math.min(70, cr.flare ?? 22));
