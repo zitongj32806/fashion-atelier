@@ -1,3 +1,5 @@
+/* 纸张主题只有浅色一套：不跟随电脑的「深色模式」，否则 light-dark() 会把墨蓝字变成浅色，印在米色纸上就看不见了 */
+:root,:root[data-theme=dark]{color-scheme:light!important}
 /* =====================================================================
    打版台 · Pattern Table 主题
    整个游戏都“长”在打版台上：牛皮打版纸、划粉、裁缝红线、织唛布标、纽扣、软尺。
@@ -360,3 +362,14 @@ body:has(#drapeWB) #toast{z-index:170}
   .lvlpill{min-width:0!important;align-self:center}.lvlpill .lvname{font-size:12px;line-height:1;white-space:nowrap}
   .lvlpill .tape{display:none}
 }
+/* 选中的服型卡（墨蓝底）：说明文字用浅色才看得清 */
+.card.on small{color:rgba(242,232,210,.85)!important}
+/* 季节活动卡：纸底 + 活动配色色带，文字用墨蓝（原来是白字，印在米色纸上看不见） */
+.evcard{color:var(--ink)!important;border-left:10px solid var(--e1)!important;box-shadow:inset 0 0 0 1px var(--kraftD)!important}
+.evcard h3,.evcard p,.evcard small,.evcard ul.chk li{color:var(--ink)!important}
+.evcard ul.chk li:not(.ok){color:rgba(38,50,74,.75)!important}
+/* 摄影棚标题：渐变字在纸上太淡，改成实心墨蓝 */
+.ph-side h2{background:none!important;-webkit-background-clip:initial!important;background-clip:initial!important;color:var(--ink)!important;font-family:var(--fSerif)!important;font-weight:700}
+.evcard .evp b{color:var(--red)!important}.evcard .evp small{color:var(--ink)!important}
+.themes button.on small{color:rgba(242,232,210,.85)!important}
+.tcard .tic{color:var(--ink)!important}
