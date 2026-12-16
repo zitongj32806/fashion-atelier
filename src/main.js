@@ -13,6 +13,7 @@ import { TRIMS } from './render/trims.js';
 import { Editor2D } from './editor/editor2d.js';
 import { openImporter } from './import/importer.js';
 import { openExport, download, getDownloads } from './ui/exportDialog.js';
+import { addContentPrint } from './ui/printPages.js';
 import { initPanels, render as renderPanel, showTab, setThumbs } from './ui/panels.js';
 import { loadProfile, canUseFabric, canUseTrim, canUseGarment, profile } from './game/progress.js';
 import { initHUD, renderTop, openShop, openMap, photoFromStudio, dlg, closeDlg, closeMap, endRunway } from './ui/hud.js';
@@ -594,7 +595,7 @@ function bindUI() {
   $('#optSym').onchange = e => { state.symEdit = e.target.checked; };
   $('#bFit2d').onclick = () => editor.fit();
   $('#bSew').onclick = () => { state.flags = { ...(state.flags || {}), sewed: true }; rebuild(false); toast('重新摆放衣片并缝合…'); if (state.view === 'flat') setView('3d'); };
-  $('#bExport').onclick = () => openExport($('#dlgExport'), { ...api, onExported: () => { state.flags = { ...(state.flags || {}), exported: true }; } });
+  $('#bExport').onclick = () => { openExport($('#dlgExport'), { ...api, onExported: () => { state.flags = { ...(state.flags || {}), exported: true }; } }); addContentPrint($('#dlgExport'), { download }); };
   $('#bImport').onclick = () => openImporter($('#dlgImport'), { toast, addImported });
   $('#bMore').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = !$('#moreMenu').hidden; };
   document.addEventListener('click', () => $('#moreMenu').hidden = true);
@@ -731,7 +732,7 @@ boot();
 if ('serviceWorker' in navigator && location.protocol === 'https:' && window.top === window && !/claude\.ai|claudeusercontent/.test(location.hostname)) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
   // 网站更新后，开着的页面还是旧版：隔一会儿看一下 version.json，有新版就在左下角提示刷新
-  const BUILD = '2026-12-16b';
+  const BUILD = '2026-12-16c';
   let shown = false;
   const check = () => {
     if (shown || document.hidden) return;

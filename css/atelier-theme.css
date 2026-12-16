@@ -432,3 +432,7 @@ button.mini{min-height:0;padding:2px 8px;font-size:12px}
   .wzcard p{font-size:13px}.dwtpl{grid-template-columns:repeat(3,1fr);gap:5px}.dwtplc small{display:none}
   .dwintroimg svg{max-height:120px}.dwintroc{padding:12px 16px}.dwintroc h2{font-size:18px}
 }
+/* 生成打版图：只打印有纸样的页 */
+.exonly{margin-top:12px;padding:10px 12px;border:1px dashed var(--red,#a3282c);background:rgba(255,250,240,.7)}
+.exonly h3{font:17px 'ZCOOL XiaoWei',serif;margin:0 0 6px;color:var(--ink)}
+.exonly .note b{color:var(--red,#a3282c)}
