@@ -48,5 +48,6 @@ export const DRAPE_LESSONS = [
   { id: 'L6', zh: '领子', plan: 'bodice', panel: 'collar', addon: true, intro: '领子从后中开始：坯布领后中对折，下沿贴着领口线（打开吸附，沿领围标记带划粉）。',
     steps: [['pins', '在领后中别针', s => s.cfPins >= 1], ['chalk', '划粉画好领子轮廓并闭合', s => s.closed], ['take', '剪下、取下展平', s => s.taken]] },
   { id: 'L7', zh: '垂坠领', plan: 'cowl', panel: 'cowl', intro: '荡领要用斜裁：坯布转 45°，上沿往肩部拉起、别在肩线上，中间自然垂下来就是荡领。',
-    steps: [['shoulder', '把上沿拉到肩线上别针', s => s.shoulderPins >= 1], ['drape', '让前中垂下来（前中上沿比肩低 6 cm 以上）', s => s.cowlDrop >= 6], ['chalk', '划粉画好轮廓并闭合', s => s.closed], ['take', '剪下、取下展平', s => s.taken]] },
+    steps: [['shoulder', '把上沿拉到肩线上别针', s => s.shoulderPins >= 1], ['drape', '让前中垂下来（前中上沿比肩低 6 cm 以上）', s => s.cowlDrop >= 6], ['chalk', '划粉画好轮廓并闭合', s => s.closed], ['take', '剪下、取下展平', s => s.taken]] },  { id: 'L8', zh: '翻折与体积', plan: 'bodice', panel: 'front', intro: '真实立裁不只是贴着人台：把布边翻折过来、把两处布别在一起捏出鼓包、把布拉离人台悬空别住，就有了体积。取下展平时，折线和对位点都会标在纸样上。',
+    steps: [['pins', '沿前中别好至少 3 根针', s => s.cfPins >= 3], ['fold', '用「翻折」把一段布边翻过来（比如下摆往上翻、驳头往外翻）', s => s.folds >= 1], ['tack', '用「布别布」把两处布别在一起，捏出一个鼓包', s => s.tacks >= 1], ['air', '用「拖布」勾「往外拉」把布拉离人台，再用别针悬空别住', s => s.airPins >= 1], ['chalk', '划粉画好轮廓并闭合', s => s.closed], ['take', '剪下、取下展平（看看纸样上的折线和对位点）', s => s.taken]] },
 ];

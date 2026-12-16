@@ -202,3 +202,41 @@ export function detectSeams(pieces, lm, tol = 3.0, rxAt = null) {
   }
   return seams;
 }
+
+/**
+ * 立裁时的翻折线、布别布的对位点 → 纸样上的记号（和纸样同一个坐标系）
+ * folds: [{A:[u,v], B:[u,v]}]   tacks: [{A, B}]   fold: 前中对折的整片（左半边镜像出来）
+ * 返回 { folds: [[[x,y],[x,y]], …], tacks: [{ a:[x,y], b:[x,y], n }] }
+ */
+export function patternMarks(pts, folds = [], tacks = [], fold = false) {
+  const P = pts.map(p => [p.x, p.y]);
+  const inside = (x, y) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  const nearEdge = (x, y) => { let m = 1e9; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L)); m = Math.min(m, Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y)); } return m; };
+  const inOrNear = (x, y) => inside(x, y) || nearEdge(x, y) < 0.8;
+  const out = { folds: [], tacks: [] };
+  // 折线：整条直线和轮廓求交，留下在纸样里面的那几段
+  for (const f of folds) {
+    const [ax, ay] = f.A, dx = f.B[0] - ax, dy = f.B[1] - ay, L = Math.hypot(dx, dy); if (L < 0.5) continue;
+    const ts = [];
+    for (let i = 0; i < P.length; i++) {
+      const a = P[i], b = P[(i + 1) % P.length], ex = b[0] - a[0], ey = b[1] - a[1], den = dx * ey - dy * ex; if (Math.abs(den) < 1e-9) continue;
+      const t = ((a[0] - ax) * ey - (a[1] - ay) * ex) / den, s2 = ((a[0] - ax) * dy - (a[1] - ay) * dx) / den;
+      if (s2 >= -1e-6 && s2 <= 1 + 1e-6) ts.push(t);
+    }
+    ts.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < ts.length; k++) {
+      const m = (ts[k] + ts[k + 1]) / 2; if (ts[k + 1] - ts[k] < 0.3 / L) continue;
+      if (!inside(ax + dx * m, ay + dy * m)) continue;
+      const seg = [[ax + dx * ts[k], ay + dy * ts[k]], [ax + dx * ts[k + 1], ay + dy * ts[k + 1]]];
+      out.folds.push(seg); if (fold) out.folds.push(seg.map(([x, y]) => [-x, y]));
+    }
+  }
+  let n = 0;
+  for (const t of tacks) {
+    const a = fold ? [Math.max(0, t.A[0]), t.A[1]] : t.A, b = fold ? [Math.max(0, t.B[0]), t.B[1]] : t.B;
+    if (!inOrNear(a[0], a[1]) || !inOrNear(b[0], b[1])) continue;
+    n++; out.tacks.push({ a, b, n });
+    if (fold && (a[0] > 0.3 || b[0] > 0.3)) out.tacks.push({ a: [-a[0], a[1]], b: [-b[0], b[1]], n });
+  }
+  return out;
+}

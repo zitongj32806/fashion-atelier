@@ -373,3 +373,12 @@ body:has(#drapeWB) #toast{z-index:170}
 .evcard .evp b{color:var(--red)!important}.evcard .evp small{color:var(--ink)!important}
 .themes button.on small{color:rgba(242,232,210,.85)!important}
 .tcard .tic{color:var(--ink)!important}
+/* 立裁：支撑物面板 */
+.dwsup{margin:8px 0;border:1px solid var(--kraftD);background:rgba(255,250,240,.55);padding:4px 10px 8px}
+.dwsup summary{cursor:pointer;font-family:var(--fSerif);font-weight:700;color:var(--ink);padding:4px 0}
+.dwsup summary b{color:var(--red);font-size:12px;margin-left:4px}
+.dwsupg{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;margin:4px 0;font-size:13px;color:var(--ink)}
+.dwsupg label{display:flex;align-items:center;gap:5px}
+.dwsl{display:grid;grid-template-columns:62px minmax(0,1fr) auto;align-items:center;gap:8px;font-size:13px;color:var(--ink);margin:5px 0}
+.dwsl input[type=range]{width:100%}.dwsl span{min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+.dwsl select{min-width:0}

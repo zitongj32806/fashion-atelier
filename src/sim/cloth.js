@@ -141,6 +141,8 @@ export class ClothSim {
           }
         }
       }
+      // 额外的碰撞（立裁：布碰布、叠层）；没设置时什么都不做
+      if (this.post) this.post(p, q, this.w);
     }
     for (let i = 0; i < n * 3; i += 3) {
       const vx = p[i] - q[i], vy = p[i + 1] - q[i + 1], vz = p[i + 2] - q[i + 2];

@@ -2,6 +2,7 @@
 import { meshPiece, locate } from './mesher.js';
 import { ClothSim } from './cloth.js';
 import { edgePath, dartInterior, expandSeams } from '../patterns/piece.js';
+import { buildSupports, hasSupports, bodyKey, drapeLookup } from './supports.js';
 
 const GAP = 3.2;
 const ellP = (a, b) => Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
@@ -160,6 +161,10 @@ export function buildGarment(o) {
       }
     }
     const placedMain = placeMain(pc, fxy, body);
+    // 立裁做出来的布块：同一个号型时，直接按它在人台上的样子摆（翻折、扭转、体积都保留）
+    if (pc.drape3d && pc.drape3d.key === bodyKey(body.M, body.gender)) {
+      for (let v = 0; v < mesh.nV; v++) { const q = drapeLookup(pc.drape3d, mesh.xy[v * 2], mesh.xy[v * 2 + 1]); if (q) { placedMain[v * 3] = q[0]; placedMain[v * 3 + 1] = q[1]; placedMain[v * 3 + 2] = q[2]; } }
+    }
     if (folded) { // 翻过来的部分略微抬离表面
       const c = { x: 0, z: 0 };
       for (let v = 0; v < mesh.nV; v++) if (folded[v]) { const X = placedMain[v * 3], Z = placedMain[v * 3 + 2], r = Math.hypot(X, Z) || 1; placedMain[v * 3] += X / r * 0.6; placedMain[v * 3 + 2] += Z / r * 0.6; }
@@ -175,6 +180,10 @@ export function buildGarment(o) {
   const N = v0;
   const sim = new ClothSim(N);
   sim.collider = body.collide;
+  // 支撑物（立裁里加的垫棉、裙撑）：衣服撑在它外面
+  const supCfg = (pieces.find(p => p.supports && hasSupports(p.supports)) || {}).supports;
+  const SUPP = supCfg ? buildSupports(supCfg, body, body.sdBody) : null;
+  if (SUPP && SUPP.any) sim.collider = SUPP.collide(body.collide);
   sim.midY = body.lm.yCrotch;
   const instMap = Object.fromEntries(instances.map(I => [I.key, I]));
 
@@ -269,6 +278,12 @@ export function buildGarment(o) {
       sink.add(seq.verts[k], seq.verts[k + 1], Math.hypot(I.xy[a * 2] - I.xy[b * 2], I.xy[a * 2 + 1] - I.xy[b * 2 + 1]) * (g.ratio || 0.6));
     }
   }
+  // 布别布（立裁里两处布别在一起）：缝一针，体积和翻折就固定住
+  for (const I of instances) for (const t of I.piece.tacks || []) {
+    const sx = I.inst === 'mirror' ? -1 : 1;
+    const near = (x, y) => { let bi = -1, bd = 1e9; for (let v = 0; v < I.nV; v++) { const d = Math.hypot(I.xy[v * 2] - x, I.xy[v * 2 + 1] - y); if (d < bd) { bd = d; bi = v; } } return bd < 3 ? bi : -1; };
+    const a = near(sx * t.a.x, t.a.y), b = near(sx * t.b.x, t.b.y); if (a >= 0 && b >= 0 && a !== b) sink.add(I.v0 + a, I.v0 + b, 0.4);
+  }
   sim.setSew(Uint32Array.from(sw), Float32Array.from(swr));
 
   // ---- 配件锚点 ----
@@ -306,7 +321,7 @@ export function buildGarment(o) {
     }
   }
 
-  const G = { sim, instances, instMap, anchors, edges, seamInfo, N, transferred, yWaist: o.body.lm.yWaist };
+  const G = { sim, instances, instMap, anchors, edges, seamInfo, N, transferred, yWaist: o.body.lm.yWaist, supports: SUPP && SUPP.any ? SUPP.items : [] };
   applyFabricBody(G, o.fabricOf || (() => ({})));
   return G;
 }

@@ -9,6 +9,21 @@ import { fabricTextures } from './textures.js';
 
 const TEX_TILE = 10; // 贴图一格 = 10 cm
 
+/** 支撑物的样子：垫棉是米色软垫，裙撑是半透明的纱 + 钢圈 */
+const SUP_PAD = new THREE.MeshStandardMaterial({ color: '#efe4cf', roughness: 0.95 });
+const SUP_TULLE = new THREE.MeshStandardMaterial({ color: '#fbf6ee', roughness: 0.9, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
+const SUP_HOOP = new THREE.LineBasicMaterial({ color: '#a8916b' });
+function supportMesh(it) {
+  if (it.type === 'ell') { const m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), SUP_PAD); m.position.set(...it.c); m.scale.set(...it.r); m.userData.sup = true; return m; }
+  const g0 = new THREE.Group(), NY = 28, NA = 56, pos = [], idx = [];
+  for (let i = 0; i <= NY; i++) { const y = it.yTop - (it.yTop - it.yBot) * i / NY, r = it.at(y); for (let a = 0; a <= NA; a++) { const th = a / NA * Math.PI * 2, c = Math.cos(th); pos.push(r.ax * Math.sin(th), y, c * (c >= 0 ? r.azF : r.azB)); } }
+  for (let i = 0; i < NY; i++) for (let a = 0; a < NA; a++) { const k = i * (NA + 1) + a; idx.push(k, k + NA + 1, k + 1, k + 1, k + NA + 1, k + NA + 2); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const tm = new THREE.Mesh(g, SUP_TULLE); tm.userData.sup = true; g0.add(tm);
+  for (let i = 4; i <= NY; i += 6) { const pts = []; for (let a = 0; a <= NA; a++) { const k = (i * (NA + 1) + a) * 3; pts.push(new THREE.Vector3(pos[k], pos[k + 1], pos[k + 2])); } const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), SUP_HOOP); ln.userData.sup = true; g0.add(ln); }
+  return g0;
+}
+
 export class Viewer3D {
   constructor(el) {
     this.el = el;
@@ -161,6 +176,7 @@ export class Viewer3D {
   setGarment(G, matFor, trimColorFor) {
     this.G = G;
     for (const m of this.meshes) { m.geometry.dispose(); }
+    this.garmentGroup.traverse(o => { if (o.userData.sup && o.geometry) o.geometry.dispose(); });
     this.garmentGroup.clear();
     this.meshes = [];
     for (const I of G.instances) {
@@ -191,6 +207,8 @@ export class Viewer3D {
       const o = makeTrimObject(A.trim, trimColorFor ? trimColorFor(A.trim) : undefined);
       o.userData.anchor = A; o.traverse(c => { if (c.isMesh) { c.castShadow = true; } }); this.garmentGroup.add(o); return o;
     });
+    // 立裁里加的支撑物（垫棉、裙撑）也穿在人台上
+    for (const it of G.supports || []) this.garmentGroup.add(supportMesh(it));
     this.buildRims();
     this.setEdgeTrims(this.edgeOpts || {});
     this.update();
