@@ -420,6 +420,7 @@ function boot() {
   viewer = new Viewer3D($('#c3d'));
   editor = new Editor2D($('#c2d'), edApi);
   speedUpZoom(editor);
+  fitTopbar();
   rebuildBody();
   if (!restored || !state.pieces.length) { newGarment(state.garmentId); setGarmentFabricDefault(state.garmentId); }
   makeThumbs();
@@ -729,4 +730,22 @@ boot();
 // 作为独立网站打开时启用离线缓存（在 Claude 预览或本地文件中不启用）
 if ('serviceWorker' in navigator && location.protocol === 'https:' && window.top === window && !/claude\.ai|claudeusercontent/.test(location.hostname)) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+
+// 顶栏自适应：纽扣数变多、等级名变长、窗口变窄时，次要按钮依次收进「⋯」菜单，按钮文字永不折行
+function fitTopbar() {
+  const top = document.querySelector('header.top'); if (!top) return;
+  const LV = ['fit1', 'fit2', 'fit3', 'fit4', 'fit5'];
+  let busy = false;
+  const fit = () => {
+    if (busy) return; busy = true;
+    top.classList.remove(...LV);
+    for (let i = 0; i <= LV.length && top.scrollWidth > top.clientWidth + 1; i++) if (i < LV.length) top.classList.add(LV[i]);
+    busy = false;
+  };
+  let raf = 0; const soon = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(fit); };
+  new ResizeObserver(soon).observe(top);
+  const hud = top.querySelector('.hud'); if (hud) new MutationObserver(soon).observe(hud, { childList: true, subtree: true, characterData: true });
+  addEventListener('resize', soon); if (document.fonts) document.fonts.ready.then(soon);
+  fit();
 }

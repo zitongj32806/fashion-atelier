@@ -76,6 +76,7 @@ export class Town3D {
     this.camera = new THREE.PerspectiveCamera(34, 1, 1, 900);
     this.controls = new OrbitControls(this.camera, r.domElement);
     Object.assign(this.controls, { enableDamping: true, minDistance: 45, maxDistance: 260, minPolarAngle: 0.45, maxPolarAngle: 1.18, screenSpacePanning: false, rotateSpeed: 0.6 });
+    this.controls.addEventListener('start', () => { this._userMoved = true; });
     this.locs = {}; this.hits = []; this.anim = []; this.windows = []; this.lamps = []; this.roofSlabs = []; this.walkers = [];
     this.glassMat = new THREE.MeshStandardMaterial({ color: '#a9cbe0', roughness: 0.12, metalness: 0.35, emissive: '#ffcf87', emissiveIntensity: 0 });
     this.bulbMat = new THREE.MeshStandardMaterial({ color: '#fff3d0', emissive: '#ffd98a', emissiveIntensity: 0.3 });
@@ -831,17 +832,55 @@ export class Town3D {
     const w = this.el.clientWidth || 800, h = this.el.clientHeight || 600;
     this.renderer.setSize(w, h, false); this.renderer.domElement.style.width = '100%'; this.renderer.domElement.style.height = '100%';
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.dirty = true;
+    const hm = this._homed; if (hm && !this._userMoved && (Math.abs(hm.w - w) > 40 || Math.abs(hm.h - h) > 40 || !hm.w)) this.home();
   }
   home() {
     const t = Math.tan(this.camera.fov * Math.PI / 360), a = this.camera.aspect || 1.6;
     const portrait = a < 0.9;
-    const d = portrait ? Math.min(330, 105 / (2 * t * a)) : Math.min(250, Math.max(110, 150 / (2 * t * a), 82 / (2 * t)));
-    this.controls.target.set(portrait ? 0 : 12, 0, portrait ? 4 : -6);
+    let d = portrait ? Math.min(330, 105 / (2 * t * a)) : Math.min(250, Math.max(110, 150 / (2 * t * a), 82 / (2 * t)));
+    const target = new THREE.Vector3(portrait ? 0 : 12, 0, portrait ? 4 : -6);
     const dir = portrait ? new THREE.Vector3(0.06, 0.8, 0.6).normalize() : new THREE.Vector3(0.1, 0.56, 0.82).normalize();
-    this.camera.position.copy(this.controls.target).addScaledVector(dir, d);
+    const place = () => { this.controls.target.copy(target); this.camera.position.copy(target).addScaledVector(dir, d); this.camera.lookAt(target); this.camera.updateMatrixWorld(); };
+    place(); d = this._fitHome(target, dir, d, place) || d; place();
     this.controls.maxDistance = Math.max(260, d * 1.3);
     this.scene.fog.near = d * 1.2; this.scene.fog.far = d * 2.8;
-    this.controls.update(); this.dirty = true;
+    this.controls.update(); this.dirty = true; this._homed = { aspect: a, w: this.el.clientWidth, h: this.el.clientHeight }; this._userMoved = false;
+    if (this.labelsEl.children.length) this._labelPos();
+  }
+  // 默认视角自动取景：所有名牌都落在屏幕里、不被底部信息栏挡住（手机横屏 / iPad 竖屏也一样）
+  _fitHome(target, dir, d, place) {
+    const W = this.el.clientWidth, H = this.el.clientHeight; if (!W || !H || !Object.keys(this.locs).length) return d;
+    const er = this.el.getBoundingClientRect(), barEl = this.el.parentElement && this.el.parentElement.querySelector('.mapbar');
+    const br = barEl && barEl.offsetParent ? barEl.getBoundingClientRect() : null;
+    const bar = br ? { l: br.left - er.left, r: br.right - er.left, t: br.top - er.top } : null;
+    const ctl = this.el.parentElement && this.el.parentElement.querySelector('.mapctl'), cr = ctl && ctl.offsetParent ? ctl.getBoundingClientRect() : null;
+    const ls = [...this.labelsEl.children].filter(l => l.offsetWidth);
+    const LW = ls.length ? Math.max(...ls.map(l => l.offsetWidth)) / 2 + 6 : 64, LH = ls.length ? Math.max(...ls.map(l => l.offsetHeight)) + 16 : 62;
+    const M = 8, topM = M + 16, v = new THREE.Vector3();
+    const right = new THREE.Vector3(), fwd = new THREE.Vector3(dir.x, 0, dir.z).normalize(); right.crossVectors(new THREE.Vector3(0, 1, 0), fwd).normalize();
+    const pitch = Math.max(0.3, Math.asin(Math.min(1, dir.y)));
+    const d0 = d;
+    for (let k = 0; k < 60; k++) {
+      place();
+      let dl = -1e9, dr = -1e9, dt = -1e9, db = -1e9;
+      for (const L of Object.values(this.locs)) {
+        v.copy(L.anchor); v.y += L.g.position.y; v.project(this.camera);
+        const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H;
+        dl = Math.max(dl, M - (x - LW)); dr = Math.max(dr, x + LW - (W - M));
+        const tlim = cr && x + LW > cr.left - er.left ? cr.bottom - er.top + 4 : topM;
+        dt = Math.max(dt, tlim - (y - LH));
+        const blim = bar && x + LW > bar.l && x - LW < bar.r ? bar.t - 4 : H - M;
+        db = Math.max(db, y - blim);
+      }
+      if (dl <= 0 && dr <= 0 && dt <= 0 && db <= 0) break;
+      const wpp = 2 * d * Math.tan(this.camera.fov * Math.PI / 360) / H;
+      // 两边都超出：先把超出量摊平（居中），再在允许范围内稍微拉远；只超出一边：往那边平移
+      let zoom = 0;
+      if (dl > 0 && dr > 0) { zoom = 1.6; target.addScaledVector(right, (dr - dl) / 2 * wpp * 0.9); } else if (dl > 0) target.addScaledVector(right, -dl * wpp * 0.9); else if (dr > 0) target.addScaledVector(right, dr * wpp * 0.9);
+      if (dt > 0 && db > 0) { zoom = Math.max(zoom, 1.18); target.addScaledVector(fwd, (db - dt) / 2 * wpp * 0.9 / pitch); } else if (db > 0) target.addScaledVector(fwd, db * wpp * 0.9 / pitch); else if (dt > 0) target.addScaledVector(fwd, -dt * wpp * 0.9 / pitch);
+      if (zoom && d < d0 * zoom) d = Math.min(d0 * zoom, d * 1.03);
+    }
+    return d;
   }
   start() {
     if (this.running) return; this.running = true; this.resize();

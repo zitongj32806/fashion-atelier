@@ -341,3 +341,22 @@ body:has(#drapeWB) #toast{z-index:170}
 .pbadge.got{opacity:1;filter:none}.pbadge .stamp{width:64px;height:64px;color:var(--red)}.pbadge small{font-size:11px;line-height:1.3}
 .ptable{width:100%;border-collapse:collapse;font-size:13px}.ptable th,.ptable td{border-bottom:1px dashed rgba(38,50,74,.2);padding:4px 6px;text-align:left}
 .mgres .actions{display:flex;gap:8px;justify-content:center}
+
+/* ---- 顶栏自适应：按钮永不折行；放不下时按顺序把次要按钮收进「⋯」菜单（main.js 的 fitTopbar 加 fit1–fit5） ---- */
+.top button,.top .pill,.brand b,.brand small{white-space:nowrap}
+.top .hud,.top .tb,.top .brand{flex-shrink:0}
+.top.fit1 .brand small,.top.fit1 #bImport{display:none!important}
+.top.fit1 .menu #mImport{display:block}
+.top.fit2 #bVault,.top.fit2 #bDrape{display:none!important}
+.top.fit2 .menu #mVault,.top.fit2 .menu #mDrape{display:block}
+.top.fit2 .lvlpill{min-width:104px!important}
+.top.fit3 .lvlpill,.top.fit3 #bShop,.top.fit3 .tb .sep{display:none!important}
+.top.fit3 .menu #mShop{display:block}
+.top.fit4 .brand div,.top.fit4 #bRedo{display:none!important}
+.top.fit5 #bExport,.top.fit5 .brand{display:none!important}
+.top.fit5 .menu #mExport{display:block}
+/* 手机横屏顶栏只有 44px：等级名和软尺压扁一点，别和底边虚线重叠 */
+@media (orientation:landscape) and (max-height:500px){
+  .lvlpill{min-width:0!important;align-self:center}.lvlpill .lvname{font-size:12px;line-height:1;white-space:nowrap}
+  .lvlpill .tape{display:none}
+}

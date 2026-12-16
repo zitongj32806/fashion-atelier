@@ -120,6 +120,7 @@ function openMapNow() {
   if (ev) { evb.hidden = false; evb.innerHTML = `<i style="background:linear-gradient(135deg,${ev.palette.join(',')})"></i><span><b>${esc(ev.zh)}</b> 进行中 · ${st.n}/${EVENT_GOAL}</span>`; evb.onclick = () => enterLoc('kiosk'); }
   else evb.hidden = true;
   town.start();
+  if (!town._userMoved) requestAnimationFrame(() => town.home()); // 名牌、底栏都排好后再取一次景
   profile.onboarded = true; saveProfile();
 }
 export function photoFromStudio() { openPhoto({ ...X, openMap, back: () => X.onEnterStudio() }); }
