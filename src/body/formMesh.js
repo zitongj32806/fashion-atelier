@@ -27,9 +27,23 @@ export function makeFormSDF(body, withHead = false, withArms = true, withLegs = 
   const head = body.head;
   const feet = body.feet;
 
+  // ---- Wolf 人台的体表细节 ----
+  const lm = body.lm, M = body.M, fem = body.gender !== 'male';
+  // 颈部前倾约 10°：从颈根往上 6 cm 内平滑起倾（突然起倾会让距离场在颈根处折一下，拖布时布会被猛拽一下）
+  const yN0 = lm.ySNP - 4, tilt = 0.18, ramp = 6;
+  const zShift = y => y <= yN0 ? 0 : y < yN0 + ramp ? tilt * (y - yN0) ** 2 / (2 * ramp) : tilt * (y - yN0 - ramp / 2);
+  const sB = torsoAt(lm.yBust), kB = Math.sqrt(M.B / 84);
+  // 两个胸峰（中间平滑填满，像真人台的“胸桥”）
+  const bust = fem ? [1, -1].map(sd => ({ x: sd * lm.bpX * 0.96, y: lm.yBust + 1.4, z: sB.rzF * 0.42, rx: 6.4 * kB, ry: 7.4 * kB, rz: sB.rzF * 0.58 + 2.4 * kB })) : [];
+  // 肩胛骨：后背上部两块很浅的鼓起
+  const yBl = lm.yBust + (lm.ySP - lm.yBust) * 0.42, sBl = torsoAt(yBl);
+  const blades = [1, -1].map(sd => ({ x: sd * sBl.rx * 0.42, y: yBl, z: -sBl.rzB + 2.6, rx: 6.2, ry: 8.5, rz: 3.0 }));
+  // 臀部：后腰下方的圆润鼓起
+  const sSeat = torsoAt(lm.yHip + 3), seat = fem ? [{ x: 0, y: lm.yHip + 2.5, z: -sSeat.rzB + 3.0, rx: sSeat.rx * 0.8, ry: 10.5, rz: 4.4 }] : [];
   function sdTorso(x, y, z) {
     const yc = Math.min(y1, Math.max(y0, y));
     const s = torsoAt(yc);
+    z -= zShift(yc);
     const rz = z >= 0 ? s.rzF : s.rzB;
     const u = x / s.rx, v = z / rz;
     const d = Math.sqrt(u * u + v * v);
@@ -67,7 +81,7 @@ export function makeFormSDF(body, withHead = false, withArms = true, withLegs = 
     const radial = dd < 1e-6 ? -Math.min(rx, rz) : rho * (1 - 1 / dd);
     const r = 1.6, qx = radial + r, qy = FG.yBot - y + r;
     const bottom = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
-    return Math.max(bottom, y - FG.yHipL - 1);
+    return Math.max(bottom, y - FG.yHipL);   // 顶面正好在臀围线：那里躯干和下摆体块一样大、都竖直，接得上，不起棱
   }
   // 三角肌体块（两侧），没装手臂时在 xCut 处平切
   const dl = FG.dl;
@@ -79,11 +93,14 @@ export function makeFormSDF(body, withHead = false, withArms = true, withLegs = 
   }
   return function sdf(x, y, z) {
     let d = sdTorso(x, y, z);
+    for (const E of bust) d = smin(d, sdEll(E, x, y, z), 3.4);
+    for (const E of blades) d = smin(d, sdEll(E, x, y, z), 3.0);
+    for (const E of seat) d = smin(d, sdEll(E, x, y, z), 4.0);
     d = smin(d, sdDelt(x, y, z), 2.6);
     if (withLegs) {
       d = smin(d, Math.min(sdChain(legs[0], x, y, z), sdChain(legs[1], x, y, z)), 3.2);
       d = Math.max(d, FG.yAnk - y);                       // 裤装人台：腿到脚踝平切
-    } else d = smin(d, sdLower(x, y, z), 2.2);
+    } else d = smin(d, sdLower(x, y, z), 1.4);
     if (withArms) d = smin(d, Math.min(sdChain(arms[0], x, y, z), sdChain(arms[1], x, y, z)), 2.4);
     else d = Math.max(d, Math.abs(x) - FG.xCut);           // 肩部平切（装臂板）
     if (withHead) d = smin(d, sdEll(head, x, y, z), 2.2);
@@ -211,14 +228,14 @@ export function formPlates(body, sdf, withArms, withLegs) {
 export function formTapes(body, sdf, grad, opts = {}) {
   const lm = body.lm, M = body.M, FG = formGeom(body);
   const legs = opts.legs !== false, arms = opts.arms !== false;
-  const proj = (x, y, z, off = 0.04) => {
+  const proj = (x, y, z, off = 0.07) => {
     for (let it = 0; it < 10; it++) { const d = sdf(x, y, z), g = grad(x, y, z); x -= g[0] * d; y -= g[1] * d; z -= g[2] * d; }
     const g = grad(x, y, z);
     return [x + g[0] * off, y + g[1] * off, z + g[2] * off];
   };
   const tapes = [];
   const ring = y => { const s = body.torsoAt(y); const pts = []; for (let k = 0; k < 96; k++) { const a = k / 96 * Math.PI * 2, c = Math.cos(a); pts.push(proj(s.rx * Math.sin(a) * 1.08, y, c * (c >= 0 ? s.rzF : s.rzB) * 1.08)); } return { pts, closed: true }; };
-  tapes.push(ring(lm.yBust), ring(lm.yWaist), ring(lm.yHip));
+  tapes.push({ ...ring(lm.yBust), taut: true, y: lm.yBust }, ring(lm.yWaist), ring(lm.yHip));
   // 领根线：后颈点 → 颈侧点 → 前颈点（前面低）
   const fnd = M.N / 5 - 0.6, neck = [];
   for (let k = 0; k < 96; k++) {
@@ -267,6 +284,21 @@ export function formTapes(body, sdf, grad, opts = {}) {
         q[i] = proj((a[0] + 2 * p[0] + b[0]) / 4, (a[1] + 2 * p[1] + b[1]) / 4, (a[2] + 2 * p[2] + b[2]) / 4);
       }
       t.pts = q;
+    }
+    if (t.taut) {   // 胸围带是拉紧的：两胸峰之间直接跨过去（取水平凸包）
+      const y = t.y;
+      // 在 y 这个水平面上沿射线找人台截面（不投影，避免点上下滑动）
+      const sec = [];
+      for (let k = 0; k < 240; k++) { const ang = k / 240 * 2 * Math.PI, sx = Math.sin(ang), cz = Math.cos(ang); let lo = 0, hi = 45; for (let it = 0; it < 28; it++) { const m = (lo + hi) / 2; if (sdf(sx * m, y, cz * m) < 0) lo = m; else hi = m; } sec.push([sx * lo, cz * lo]); }
+      const P2 = sec.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], up = [];
+      for (const p of P2) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+      for (const p of P2.slice().reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+      const hull = lo.slice(0, -1).concat(up.slice(0, -1)), seg = [];
+      let per = 0; for (let i = 0; i < hull.length; i++) { const a = hull[i], b = hull[(i + 1) % hull.length]; seg.push(Math.hypot(b[0] - a[0], b[1] - a[1])); per += seg[i]; }
+      const out = []; let i = 0, acc = 0;
+      for (let k = 0; k < 120; k++) { const d = k / 120 * per; while (acc + seg[i] < d) { acc += seg[i]; i = (i + 1) % hull.length; } const a = hull[i], b = hull[(i + 1) % hull.length], f = (d - acc) / (seg[i] || 1); out.push([a[0] + (b[0] - a[0]) * f, y, a[1] + (b[1] - a[1]) * f]); }
+      t.pts = out.map(p => { const r = Math.hypot(p[0], p[2]) || 1; return [p[0] * (1 + 0.07 / r), p[1], p[2] * (1 + 0.07 / r)]; });
     }
     t.nrm = t.pts.map(p => grad(p[0], p[1], p[2]));
   }

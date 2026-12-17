@@ -11,13 +11,15 @@ import { tapeRibbon } from '../body/formMesh.js';
 export function formHardware(THREE, body, fm, tapes = null) {
   const g = new THREE.Group();
   const nickel = new THREE.MeshPhysicalMaterial({ color: '#e2e5e8', metalness: 0.85, roughness: 0.24, clearcoat: 0.5, clearcoatRoughness: 0.2, envMapIntensity: 1.4 });
+  // 拉丝金属盘（颈盖 / 臂板 / 底板）：同心拉丝纹 + 中心亮、边缘暗，看起来才像金属而不是灰色塑料
+  const plateMat = nickel.clone(); plateMat.map = brushedTexture(THREE); plateMat.color.set('#ffffff'); plateMat.roughness = 0.32;
   const chrome = new THREE.MeshPhysicalMaterial({ color: '#e4e7ea', metalness: 1, roughness: 0.14, clearcoat: 0.6 });
   const iron = new THREE.MeshPhysicalMaterial({ color: '#232224', metalness: 0.55, roughness: 0.42, clearcoat: 0.3, clearcoatRoughness: 0.5 });
   const rubber = new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.8 });
 
   // ---- 标记带：贴着人台的扁平黑色斜纹带 ----
   if (tapes) {
-    const tapeMat = new THREE.MeshStandardMaterial({ color: '#1d1b1c', roughness: 0.72, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const tapeMat = new THREE.MeshStandardMaterial({ color: '#1d1b1c', roughness: 0.72, side: THREE.DoubleSide });   // 带子离人台 0.06 cm，不用强制前置——贴身的衣服能把它盖住
     for (const t of tapes) {
       const r = tapeRibbon(t, 0.62), geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(r.positions, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(r.normals, 3)); geo.setIndex(new THREE.BufferAttribute(r.indices, 1));
@@ -27,7 +29,7 @@ export function formHardware(THREE, body, fm, tapes = null) {
 
   // ---- 金属板：椭圆盘，按法线摆放 ----
   const disc = (p, thick, mat) => {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, thick, 56), mat);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, thick, 56), [nickel, mat === nickel ? plateMat : mat, mat === nickel ? plateMat : mat]);
     const n = new THREE.Vector3(...p.n);
     if (Math.abs(n.y) > 0.5) m.scale.set(p.rx, 1, p.rz);
     else { m.scale.set(p.ry ?? p.rx, 1, p.rz); m.rotation.z = -Math.sign(n.x) * Math.PI / 2; }   // 圆柱轴转到 x 方向
@@ -78,10 +80,21 @@ export function formHardware(THREE, body, fm, tapes = null) {
   return g;
 }
 
+let _brushed = null;
+function brushedTexture(THREE) {
+  if (_brushed) return _brushed;
+  const N = 256, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(N * 0.42, N * 0.38, 4, N / 2, N / 2, N / 2);
+  gr.addColorStop(0, '#f4f6f8'); gr.addColorStop(0.55, '#c9ced3'); gr.addColorStop(0.92, '#9aa1a8'); gr.addColorStop(1, '#7d848b');
+  g.fillStyle = gr; g.fillRect(0, 0, N, N);
+  for (let r = 3; r < N / 2; r += 1.3) { g.strokeStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '60,66,72'},${0.04 + Math.random() * 0.06})`; g.lineWidth = 0.8; g.beginPath(); g.arc(N / 2, N / 2, r, 0, Math.PI * 2); g.stroke(); }
+  _brushed = new THREE.CanvasTexture(c); _brushed.colorSpace = THREE.SRGBColorSpace; return _brushed;
+}
+
 /** 人台包布材质：米白亚麻 */
 export function linenMaterial(THREE, tex) {
   return new THREE.MeshPhysicalMaterial({
     color: '#e8dfcb', normalMap: tex ? tex.normalMap : null, normalScale: new THREE.Vector2(0.32, 0.32),
-    roughness: 0.9, sheen: 0.5, sheenRoughness: 0.55, sheenColor: new THREE.Color('#fff4e2'),
+    roughness: 0.9, sheen: 0.5, sheenRoughness: 0.55, sheenColor: new THREE.Color('#fff4e2'), side: THREE.DoubleSide,
   });
 }

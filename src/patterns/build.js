@@ -31,11 +31,12 @@ export function namedLen(pts, a, b) {
 /** 移动一个命名点，并把它和前后两个命名点之间的曲线点按比例一起带过去（曲线不起折角） */
 export function nudge(pts, name, dx, dy) {
   const i = idx(pts, name); if (i < 0) return;
-  let a = i - 1; while (a > 0 && !pts[a].name) a--;
-  let b = i + 1; while (b < pts.length - 1 && !pts[b].name) b++;
+  const stop = q => q.name && q.name !== 'SHip';   // 臀围点只是标记，调整量顺着整条侧缝渐变
+  let a = i - 1; while (a > 0 && !stop(pts[a])) a--;
+  let b = i + 1; while (b < pts.length - 1 && !stop(pts[b])) b++;
   for (let k = Math.max(0, a + 1); k < Math.min(pts.length, b); k++) {
     if (k === i) continue;
-    const t = k < i ? (k - a) / (i - a) : (b - k) / (b - i);
+    const t0 = k < i ? (k - a) / (i - a) : (b - k) / (b - i), t = t0 * t0 * (3 - 2 * t0);   // smoothstep：两头切线不变，不起折角
     pts[k] = { ...pts[k], x: pts[k].x + dx * t, y: pts[k].y + dy * t };
   }
   pts[i] = { ...pts[i], x: pts[i].x + dx, y: pts[i].y + dy };
@@ -53,6 +54,29 @@ export function equalizeEdge(A, B, from, to, end, dir, keep = 0) {
     nudge(P, end, dir.x * k, dir.y * k);
   }
   return d0;
+}
+
+/**
+ * 侧缝从臀弧线接到下摆点（右半边，x 向外）：
+ *  - 下摆往外放（A 字）：从下摆点向臀弧线作切线，切点以下是直线——纸样书上的画法，侧缝一条顺线，臀围线不会鼓角；
+ *  - 下摆往里收（铅笔裙、合体长款）：臀围点处用一段弧把折角倒圆。
+ * curve：从侧腰点到臀围点的密集曲线点（含两端）；返回要接在侧腰点后面的点（含 SHip 名，不含 SH）
+ */
+export function sideToHem(curve, SH, hipName = 'SHip') {
+  const hip = curve[curve.length - 1];
+  if (SH.x > hip.x + 0.3) {
+    let best = curve.length - 1, bv = -1e9;
+    for (let i = 1; i < curve.length; i++) { const q = curve[i], dy = q.y - SH.y; if (dy < 1) continue; const v = (q.x - SH.x) / dy; if (v > bv) { bv = v; best = i; } }
+    return [...curve.slice(1, best), { ...curve[best], name: hipName }];
+  }
+  // 倒圆：臀围点上方 3 cm 到下方 8 cm 用二次曲线过渡（以臀围点为控制点）
+  let i1 = curve.length - 1, acc = 0;
+  while (i1 > 1 && acc < 3) { acc += Math.hypot(curve[i1].x - curve[i1 - 1].x, curve[i1].y - curve[i1 - 1].y); i1--; }
+  const L = Math.hypot(SH.x - hip.x, SH.y - hip.y) || 1, k = Math.min(8, L * 0.35) / L;
+  const P2 = { x: hip.x + (SH.x - hip.x) * k, y: hip.y + (SH.y - hip.y) * k }, P1 = curve[i1], out = curve.slice(1, i1 + 1);
+  for (let j = 1; j <= 6; j++) { const t = j / 7, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), c = t * t; const q = { x: a * P1.x + b * hip.x + c * P2.x, y: a * P1.y + b * hip.y + c * P2.y }; if (j === 3) q.name = hipName; out.push(q); }
+  out.push(P2);
+  return out;
 }
 
 /** 在折线上距起点 dist 处取点，返回 { p, seg } */
@@ -282,9 +306,9 @@ export function buildTorso(sys, M0, lm, o, gender = 'female') {
       arr.push(P('SW', swx, yW));
       const flare = o.flare || 0;
       if (hemY < yH - 6) {
-        arr.push(...C({ x: swx, y: yW }, { x: swx, y: yW - 6 }, { x: hipX, y: yH + 6 }, { x: hipX, y: yH }, 4));
-        arr.push(P('SHip', hipX, yH));
         const shx = hipX + flare, shy = hemY + (o.curvedHem ? Math.min(4, (yH - hemY) * 0.5) : 0);
+        const hc = [{ x: swx, y: yW }, ...C({ x: swx, y: yW }, { x: swx, y: yW - 6 }, { x: hipX, y: yH + 6 }, { x: hipX, y: yH }, 20), { x: hipX, y: yH }];
+        arr.push(...sideToHem(hc, { x: shx, y: shy }));   // 臀围线不鼓角
         if (o.slit > 0) { const ys = hemY + o.slit; if (ys < yH - 2) { const t = (yH - ys) / (yH - shy); arr.push(P('SLT', hipX + flare * t, ys)); } }
         arr.push(P('SH', shx, shy));
         if (o.curvedHem) arr.push(...C({ x: shx, y: shy }, { x: shx * 0.7, y: hemY + 3 }, { x: shx * 0.4, y: hemY }, { x: 0, y: hemY }, 4));
@@ -456,20 +480,24 @@ export function buildSkirt(sys, M0, lm, o, back = false) {
   let xshift = 0;
   const marks = [];
   if (pleats) { // 压线褶：用一组窄省表示（褶量从腰到褶长渐收，下面放开）
-    for (let k = 0; k < pleats; k++) { const x = (k + 0.5) * (wq / pleats) + k * pd; marks.push({ x: x + pd / 2, w: pd, l: o.pleatLen ?? 10, nm: 'PL' + k }); }
+    // 腰臀差由各个褶在腰口多收一点吃掉（侧缝只留 1.5 的臀弧），不然侧缝上部会鼓出一大块
+    const extra = Math.max(0, hq - wq - 1.5) / pleats;
+    for (let k = 0; k < pleats; k++) { const x = (k + 0.5) * (wq / pleats) + k * (pd + extra); marks.push({ x: x + (pd + extra) / 2, w: pd + extra, l: o.pleatLen ?? 10, nm: 'PL' + k, hipW: pd }); }
   } else for (let k = 0; k < nD; k++) if (dw > 0.25) marks.push({ x: dxs[k] + (k ? dw : 0) + dw / 2, w: dw, l: k ? dl - 2 : dl, nm: k ? 'W2' : 'WD' });
   for (const m of marks) half.push(P(m.nm + 'i', m.x - m.w / 2, yTop - 0.1), P(m.nm + 'a', m.x, yTop - m.l), P(m.nm + 'o', m.x + m.w / 2, yTop - 0.1));
   const used = marks.reduce((s, m) => s + m.w, 0);
   const swx = wq + used;
   const swy = yW + S.sideRise;
   half.push(P('SW', swx, swy));
-  const hx = Math.max(hq, swx * 0.98) + (pleats ? used : 0);
+  const usedHip = marks.reduce((t, m) => t + (m.hipW ?? m.w), 0);   // 臀围处褶还在（褶宽 pd），省道已经收完
+  const hx = pleats ? hq + usedHip : Math.max(hq, swx * 0.98);
   const yHipUse = Math.max(yH, yHem + 3);
-  half.push(...C({ x: swx, y: swy }, { x: swx + (hx - swx) * 0.6, y: yW - 4 }, { x: hx, y: yHipUse + 6 }, { x: hx, y: yHipUse }, 5));
-  half.push(P('SHip', hx, yHipUse));
   const flare = (o.flare ?? 0);
   const shx = Math.max(3, hx + flare * (yHipUse - yHem) / Math.max(1, yHipUse - (yW - 60)));
   const shy = yHem + Math.max(0, Math.min(5, flare * 0.15));
+  // 臀弧线（侧腰点 → 臀围点，臀围处竖直）+ 接下摆：A 字从下摆点作切线，收摆的倒圆（臀围线不鼓角）
+  const hc = [{ x: swx, y: swy }, ...C({ x: swx, y: swy }, { x: swx + (hx - swx) * 0.6, y: yW - 4 }, { x: hx, y: yHipUse + 6 }, { x: hx, y: yHipUse }, 24), { x: hx, y: yHipUse }];
+  half.push(...sideToHem(hc, { x: shx, y: shy }));
   half.push(P('SH', shx, shy));
   half.push(...C({ x: shx, y: shy }, { x: shx * 0.68, y: yHem + 0.3 }, { x: shx * 0.33, y: yHem }, { x: 0, y: yHem }, 5));
   half.push(P(back ? 'CBH' : 'CFH', 0, yHem));
@@ -500,13 +528,14 @@ export function buildGores(M0, lm, o) {
   const kn = o.mermaid ? hw * 0.86 : hw;
   const he = kn + (o.flare ?? 6);
   const pts = [P('TL', -ww, yW)];
-  pts.push(...C({ x: -ww, y: yW }, { x: -hw, y: yW - 5 }, { x: -hw, y: yH + 4 }, { x: -hw, y: yH }, 3), P('HL', -hw, yH));
-  if (yF < yH - 2) pts.push(P('KL', -kn, yF));
-  pts.push(...C({ x: -kn, y: Math.min(yF, yH) }, { x: -kn, y: Math.min(yF, yH) - 8 }, { x: -he * 0.85, y: yHem + 10 }, { x: -he, y: yHem + 1.2 }, 4));
+  pts.push(...C({ x: -ww, y: yW }, { x: -hw, y: yW - 5 }, { x: -hw, y: yH + 4 }, { x: -hw, y: yH }, 6), P('HL', -hw, yH));
+  // 鱼尾：臀围 → 膝（收进）→ 放摆，用 S 形顺线连起来，膝处不起折角
+  if (yF < yH - 2) pts.push(...C({ x: -hw, y: yH }, { x: -hw, y: yH - (yH - yF) * 0.45 }, { x: -kn, y: yF + (yH - yF) * 0.35 }, { x: -kn, y: yF }, 6), P('KL', -kn, yF));
+  pts.push(...C({ x: -kn, y: Math.min(yF, yH) }, { x: -kn, y: Math.min(yF, yH) - 8 }, { x: -he * 0.85, y: yHem + 10 }, { x: -he, y: yHem + 1.2 }, 12));
   pts.push(P('BL', -he, yHem + 1.2), ...C({ x: -he, y: yHem + 1.2 }, { x: -he * 0.4, y: yHem }, { x: he * 0.4, y: yHem }, { x: he, y: yHem + 1.2 }, 5), P('BR', he, yHem + 1.2));
-  pts.push(...C({ x: he, y: yHem + 1.2 }, { x: he * 0.85, y: yHem + 10 }, { x: kn, y: Math.min(yF, yH) - 8 }, { x: kn, y: Math.min(yF, yH) }, 4));
-  if (yF < yH - 2) pts.push(P('KR', kn, yF));
-  pts.push(P('HR', hw, yH), ...C({ x: hw, y: yH }, { x: hw, y: yH + 4 }, { x: hw, y: yW - 5 }, { x: ww, y: yW }, 3), P('TR', ww, yW));
+  pts.push(...C({ x: he, y: yHem + 1.2 }, { x: he * 0.85, y: yHem + 10 }, { x: kn, y: Math.min(yF, yH) - 8 }, { x: kn, y: Math.min(yF, yH) }, 12));
+  if (yF < yH - 2) pts.push(P('KR', kn, yF), ...C({ x: kn, y: yF }, { x: kn, y: yF + (yH - yF) * 0.35 }, { x: hw, y: yH - (yH - yF) * 0.45 }, { x: hw, y: yH }, 6));
+  pts.push(P('HR', hw, yH), ...C({ x: hw, y: yH }, { x: hw, y: yH + 4 }, { x: hw, y: yW - 5 }, { x: ww, y: yW }, 6), P('TR', ww, yW));
   return { pts: dedupe(pts).reverse(), n };
 }
 
@@ -532,7 +561,7 @@ export function buildPants(sys, M0, lm, o, back = false) {
     if (dw) pts.push(P('WDi', -dw / 2, yWt), P('WDa', 0, yWt - 8), P('WDo', dw / 2, yWt));
     const swx = cfw.x + waist + dw;
     pts.push(P('SW', swx, yWt + 0.5));
-    pts.push(...C({ x: swx, y: yWt + 0.5 }, { x: swx + 1.5, y: yWt - 5 }, { x: xc + hip, y: yH + 6 }, { x: xc + hip, y: yH }, 4), P('SHip', xc + hip, yH));
+    pts.push(...C({ x: swx, y: yWt + 0.5 }, { x: swx + 1.5, y: yWt - 5 }, { x: xc + hip, y: yH + 6 }, { x: xc + hip, y: yH }, 10), P('SHip', xc + hip, yH));
   } else {
     const br = PF.backRaise + (o.backRaiseAdj || 0);
     const cbw = { x: xc + span * PF.cbSlant * 0.25 + 1.5, y: yWt + br };
@@ -541,23 +570,23 @@ export function buildPants(sys, M0, lm, o, back = false) {
     if (dw) pts.push(P('WDi', dx - dw / 2, yWt + br * 0.62), P('WDa', dx, yWt - 11), P('WDo', dx + dw / 2, yWt + br * 0.5));
     const swx = cbw.x + waist + dw;
     pts.push(P('SW', swx, yWt + 0.5));
-    pts.push(...C({ x: swx, y: yWt + 0.5 }, { x: swx + 1.5, y: yWt - 5 }, { x: xc + hip, y: yH + 6 }, { x: xc + hip, y: yH }, 4), P('SHip', xc + hip, yH));
+    pts.push(...C({ x: swx, y: yWt + 0.5 }, { x: swx + 1.5, y: yWt - 5 }, { x: xc + hip, y: yH + 6 }, { x: xc + hip, y: yH }, 10), P('SHip', xc + hip, yH));
   }
   if (short) {
     const hx = xc + hip + 1.2;
     pts.push(P('SHem', hx, yHem), P('IHem', xc - ce + 2.5, yHem + 2));
   } else {
-    pts.push(...C({ x: xc + hip, y: yH }, { x: xc + hip, y: yH - 10 }, { x: knee + 1, y: yK + 15 }, { x: knee, y: yK }, 4));
+    pts.push(...C({ x: xc + hip, y: yH }, { x: xc + hip, y: yH - 10 }, { x: knee + 1, y: yK + 15 }, { x: knee, y: yK }, 12));
     pts.push(P('SK', knee, yK), P('SHem', hem, yHem), P('IHem', -hem, yHem), P('IK', -knee, yK));
-    pts.push(...C({ x: -knee, y: yK }, { x: -knee - (back ? 1 : 0.5), y: yK + 12 }, { x: xc - ce + (back ? 2 : 1), y: yC - (back ? 4 : 3) }, { x: xc - ce, y: yC - (back ? 1.2 : 0) }, 4));
+    pts.push(...C({ x: -knee, y: yK }, { x: -knee - (back ? 1 : 0.5), y: yK + 12 }, { x: xc - ce + (back ? 2 : 1), y: yC - (back ? 4 : 3) }, { x: xc - ce, y: yC - (back ? 1.2 : 0) }, 12));
   }
   const cpy = yC - (back ? 1.2 : 0);
   pts.push(P('CP', xc - ce, cpy));
   if (!back) {
-    pts.push(...C({ x: xc - ce, y: cpy }, { x: xc - ce * 0.4, y: cpy + 0.3 }, { x: xc, y: cpy + (yH - cpy) * 0.4 }, { x: xc, y: yH - 1 }, 5));
+    pts.push(...C({ x: xc - ce, y: cpy }, { x: xc - ce * 0.4, y: cpy + 0.3 }, { x: xc, y: cpy + (yH - cpy) * 0.4 }, { x: xc, y: yH - 1 }, 10));
     pts.push(P('CFH', xc, yH - 1));
   } else {
-    pts.push(...C({ x: xc - ce, y: cpy }, { x: xc - ce * 0.35, y: cpy + 0.4 }, { x: xc + 0.6, y: cpy + (yH - cpy) * 0.35 }, { x: xc + 1.2, y: yH - 2 }, 5));
+    pts.push(...C({ x: xc - ce, y: cpy }, { x: xc - ce * 0.35, y: cpy + 0.4 }, { x: xc + 0.6, y: cpy + (yH - cpy) * 0.35 }, { x: xc + 1.2, y: yH - 2 }, 10));
     pts.push(P('CBH', xc + 1.2, yH - 2));
   }
   return { pts, formulas: PF.formulas };

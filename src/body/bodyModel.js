@@ -29,11 +29,11 @@ export function createBody(M0, gender = 'female') {
   const keys = fem ? [
     [yC, { c: M.Hp * 0.50, kF: .80, kB: .90 }],
     [yC + 0.016 * H, { c: M.Hp * 0.86, kF: .72, kB: .86 }],
-    [yHip, { c: M.Hp, kF: .70, kB: .86 }],
+    [yHip, { c: M.Hp * 0.932, kF: .70, kB: .84 }],   // 臀部后面的鼓起由人台上的臀部体块补上，围度按臀围校准
     [mid(yHip, yWaist, 0.52), { c: (M.Hp + M.W) / 2 + 1, kF: .70, kB: .76 }],
     [yWaist, { c: M.W, kF: .72, kB: .68 }],
     [mid(yWaist, yBust, 0.47), { c: M.W + (M.B - M.W) * 0.42, kF: .74, kB: .66 }],
-    [yBust, { c: M.B, kF: .98, kB: .60 }],
+    [yBust, { c: M.B * 0.83, kF: .80, kB: .62 }],   // 胸部的鼓起由人台上两个胸峰体块补上（formMesh），围度按胸围校准
     [mid(yBust, ySP, 0.3), { c: M.B * 0.95, kF: .74, kB: .62 }],
     [mid(yBust, ySP, 0.62), { c: M.B * 0.93, kF: .60, kB: .58 }],
     [ySP - 0.3, { rx: M.S / 2 - 2.2, rzF: 6.5, rzB: 7.5 }],

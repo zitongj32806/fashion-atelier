@@ -9,10 +9,12 @@ import { fixEdge } from '../sim/fitcheck.js';
 /** 移动轮廓上第 i 个点，并把它与前后命名点之间的曲线点按比例一起带过去（闭合轮廓，首尾相接） */
 function nudgeIdx(pts, i, dx, dy) {
   const n = pts.length;
-  let a = (i - 1 + n) % n, sa = 1; while (!pts[a].name && sa < n) { a = (a - 1 + n) % n; sa++; }
-  let b = (i + 1) % n, sb = 1; while (!pts[b].name && sb < n) { b = (b + 1) % n; sb++; }
-  for (let k = 1; k < sa; k++) { const j = (i - k + n) % n, t = 1 - k / sa; pts[j].x += dx * t; pts[j].y += dy * t; }
-  for (let k = 1; k < sb; k++) { const j = (i + k) % n, t = 1 - k / sb; pts[j].x += dx * t; pts[j].y += dy * t; }
+  const stop = q => q.name && !/(^|\.)SHip$/.test(q.name);   // 臀围点（切点）只是标记，不当作「固定点」，调整量顺着整条侧缝渐变
+  let a = (i - 1 + n) % n, sa = 1; while (!stop(pts[a]) && sa < n) { a = (a - 1 + n) % n; sa++; }
+  let b = (i + 1) % n, sb = 1; while (!stop(pts[b]) && sb < n) { b = (b + 1) % n; sb++; }
+  const sm = t => t * t * (3 - 2 * t);   // smoothstep：带过去的量两头渐变，曲线不起折角（下摆中线不会出尖）
+  for (let k = 1; k < sa; k++) { const j = (i - k + n) % n, t = sm(1 - k / sa); pts[j].x += dx * t; pts[j].y += dy * t; }
+  for (let k = 1; k < sb; k++) { const j = (i + k) % n, t = sm(1 - k / sb); pts[j].x += dx * t; pts[j].y += dy * t; }
   pts[i].x += dx; pts[i].y += dy;
 }
 /**
@@ -25,12 +27,20 @@ function matchSeams(out, kinds = ['side', 'princess', 'collar', 'hood']) {
     if (!kinds.includes(s.kind) || s.mirrored) continue;
     const A = map[s.a.piece], B = map[s.b.piece]; if (!A || !B || A === B) continue;
     const onlyA = s.kind === 'collar' || s.kind === 'hood';   // 领子、帽子：只改领 / 帽片，不动衣身领口
-    for (let it = 0; it < 6; it++) {
+    // 领子 / 帽子分前后两段缝，中间的分段点（肩缝对位点）两段共用，只能动另一头（领前端 / 帽前中、后中）
+    let freeEnd = 'to';
+    if (onlyA) {
+      const shared = new Set(out.seams.filter(t => t !== s && !t.mirrored && t.kind === s.kind && t.a.piece === s.a.piece && t.b.piece !== t.a.piece).flatMap(t => [t.a.from, t.a.to]));
+      const ids = new Set([s.a.from, s.a.to]); const mp = id => mirrorPartner(A, id);
+      const isShared = id => shared.has(id) || shared.has(mp(id));
+      if (!isShared(s.a.to)) freeEnd = 'to'; else if (!isShared(s.a.from)) freeEnd = 'from'; else continue;
+    }
+    for (let it = 0; it < 8; it++) {
       const d = edgeLength(A, s.a.from, s.a.to) - edgeLength(B, s.b.from, s.b.to);
       if (Math.abs(d) < 0.03) break;
       const [pc, sd] = onlyA ? [A, s.a] : d > 0 ? [A, s.a] : [B, s.b];
       const path = edgePath(pc, sd.from, sd.to); if (!path || path.length < 2) break;
-      const ie = path[path.length - 1], e = pc.pts[ie], q = pc.pts[path[path.length - 2]];
+      const atEnd = freeEnd === 'to', ie = path[atEnd ? path.length - 1 : 0], e = pc.pts[ie], q = pc.pts[path[atEnd ? path.length - 2 : 1]];
       const L = Math.hypot(q.x - e.x, q.y - e.y) || 1, k = onlyA ? d : Math.abs(d), dx = (q.x - e.x) / L * k, dy = (q.y - e.y) / L * k;
       const mid = pc.symmetric ? mirrorPartner(pc, e.id) : null;
       nudgeIdx(pc.pts, ie, dx, dy);
@@ -39,9 +49,33 @@ function matchSeams(out, kinds = ['side', 'princess', 'collar', 'hood']) {
   }
   return out;
 }
+/**
+ * 上下身腰线等长：先改裙片腰省的大小（省收小 → 腰线变长，反之变短），侧缝不动——纸样上的标准做法；
+ * 省收到最小还不够时，才把侧腰点横向挪一点（侧缝曲线顺着渐变）。
+ */
 function matchWaist(out) {
   const map = Object.fromEntries(out.pieces.map(p => [p.id, p]));
-  for (const s of out.seams) if (s.kind === 'waist') { const A = map[s.a.piece], B = map[s.b.piece]; if (A && B) fixEdge(B, s.b.from, s.b.to, edgeLength(A, s.a.from, s.a.to)); }
+  for (const s of out.seams) if (s.kind === 'waist') {
+    const A = map[s.a.piece], B = map[s.b.piece]; if (!A || !B) continue;
+    const target = edgeLength(A, s.a.from, s.a.to);
+    const path = new Set(edgePath(B, s.b.from, s.b.to, true) || []);
+    const P = id => B.pts.find(p => p.id === id);
+    const darts = B.darts.filter(d => path.has(B.pts.findIndex(p => p.id === d.a)) && path.has(B.pts.findIndex(p => p.id === d.b)));
+    for (let it = 0; it < 6 && darts.length; it++) {
+      const d = target - edgeLength(B, s.b.from, s.b.to); if (Math.abs(d) < 0.03) break;
+      const ws = darts.map(q => Math.hypot(P(q.a).x - P(q.b).x, P(q.a).y - P(q.b).y)), W = ws.reduce((x, y) => x + y, 0); if (W < 0.5) break;
+      darts.forEach((q, k) => {
+        const a = P(q.a), b = P(q.b), w = ws[k], nw = Math.max(0.3, w - d * w / W), f = (w - nw) / 2 / (w || 1);
+        const ax = a.x, ay = a.y; a.x += (b.x - ax) * f; a.y += (b.y - ay) * f; b.x += (ax - b.x) * f; b.y += (ay - b.y) * f;
+      });
+    }
+    const ends = [s.b.from, s.b.to].map(id => B.pts.findIndex(p => p.id === id)).filter(i => i >= 0);
+    const side = ends.filter(i => Math.abs(B.pts[i].x) > 0.5);
+    for (let it = 0; it < 6 && side.length; it++) {
+      const d = target - edgeLength(B, s.b.from, s.b.to); if (Math.abs(d) < 0.03) break;
+      for (const i of side) nudgeIdx(B.pts, i, Math.sign(B.pts[i].x) * d / side.length, 0);
+    }
+  }
   return out;
 }
 
