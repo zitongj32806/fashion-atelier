@@ -28,6 +28,33 @@ export function namedLen(pts, a, b) {
   return s;
 }
 
+/** 移动一个命名点，并把它和前后两个命名点之间的曲线点按比例一起带过去（曲线不起折角） */
+export function nudge(pts, name, dx, dy) {
+  const i = idx(pts, name); if (i < 0) return;
+  let a = i - 1; while (a > 0 && !pts[a].name) a--;
+  let b = i + 1; while (b < pts.length - 1 && !pts[b].name) b++;
+  for (let k = Math.max(0, a + 1); k < Math.min(pts.length, b); k++) {
+    if (k === i) continue;
+    const t = k < i ? (k - a) / (i - a) : (b - k) / (b - i);
+    pts[k] = { ...pts[k], x: pts[k].x + dx * t, y: pts[k].y + dy * t };
+  }
+  pts[i] = { ...pts[i], x: pts[i].x + dx, y: pts[i].y + dy };
+}
+/**
+ * 让两条要缝在一起的边一样长：A、B 两片各从 from 量到 to，较长的一片把端点 end 沿 dir（单位向量）缩回差值。
+ * 用于侧缝（下摆点上提）、裤子侧缝（侧腰点下落）、公主线（下摆点上提）。返回调整前的差值。
+ */
+export function equalizeEdge(A, B, from, to, end, dir, keep = 0) {
+  const d0 = namedLen(A, from, to) - namedLen(B, from, to);
+  for (let it = 0; it < 6; it++) {
+    const d = namedLen(A, from, to) - namedLen(B, from, to) - keep;
+    if (Math.abs(d) < 0.03) break;
+    const P = d > 0 ? A : B, k = Math.abs(d);
+    nudge(P, end, dir.x * k, dir.y * k);
+  }
+  return d0;
+}
+
 /** 在折线上距起点 dist 处取点，返回 { p, seg } */
 function along(pts, i0, i1, dist) {
   let acc = 0;
@@ -133,8 +160,16 @@ export function buildTorso(sys, M0, lm, o, gender = 'female') {
   const fNetLen = (fSPx - F.fnw) / Math.cos(fA);
   const fSNP = { x: fnw, y: fTop };
   const fLen = (fSPx + sAdd - fnw) / Math.cos(fA);
-  const fSP = { x: fSNP.x + fu.x * fLen, y: fSNP.y + fu.y * fLen + pad };
+  const fSP = { x: fSNP.x + fu.x * fLen, y: fSNP.y + fu.y * fLen + pad }; // 肩省类在下面按目标肩点重算
   let cfnY = fTop - (F.fnd + (o.neckDepth || 0));
+  // ---- BP ----
+  let bpy = F.bp.fromSNP ? fSNP.y - F.bp.fromSNP : F.bp.fromY ?? (yBL + (F.bp.dy || 0));
+  bpy = Math.min(yBL + 2, Math.max(yBL - 5, bpy));
+  const BP = { x: F.bp.x, y: bpy };
+  let theta = F.theta;
+  if (!theta && F.dartW) { const m = lerpP(fSNP, fSP, 0.5); theta = 2 * Math.asin(Math.min(0.9, F.dartW / 2 / d2(m, BP))) / deg; }
+  theta = (theta || 0) * dartK;
+  const fNetLen2 = fNetLen;
   // ---- 后片：领口、肩线 ----
   const bA = (F.bSlope + (o.bSlopeAdj || 0)) * deg, bu = { x: Math.cos(bA), y: -Math.sin(bA) };
   const bnw = F.bnw + (o.neckWidth || 0) + (o.neckWidth ? 0.3 : 0);
@@ -144,19 +179,12 @@ export function buildTorso(sys, M0, lm, o, gender = 'female') {
   let bSPx;
   if (F.bSPx) bSPx = F.bSPx + sAdd;
   else if (F.bShoulder) bSPx = F.bnw + F.bShoulder * Math.cos(bA) + sAdd;
-  else bSPx = F.bnw + (fNetLen + (F.bsDart ? F.bsDart.w : 0.6)) * Math.cos(bA) + sAdd;
+  else bSPx = F.bnw + (fNetLen2 + (F.bsDart ? F.bsDart.w : F.backEase ?? 0.6)) * Math.cos(bA) + sAdd;
   if (F.bsDart && !withSD) bSPx -= (F.bsDart.w - 0.6) * Math.cos(bA); // 肩省转为吃势
   const bLen = (bSPx - bnw) / Math.cos(bA);
   const bSP = { x: bSNP.x + bu.x * bLen, y: bSNP.y + bu.y * bLen + pad };
   const cbnY = yCBN - (o.backNeckDepth || 0);
 
-  // ---- BP ----
-  let bpy = F.bp.fromSNP ? fSNP.y - F.bp.fromSNP : F.bp.fromY ?? (yBL + (F.bp.dy || 0));
-  bpy = Math.min(yBL + 2, Math.max(yBL - 5, bpy));
-  const BP = { x: F.bp.x, y: bpy };
-  let theta = F.theta;
-  if (!theta && F.dartW) { const m = lerpP(fSNP, fSP, 0.5); theta = 2 * Math.asin(Math.min(0.9, F.dartW / 2 / d2(m, BP))) / deg; }
-  theta = (theta || 0) * dartK;
 
   // ---- 腰部收量 ----
   const waistHalf = (M.W + (o.waistEase ?? 4)) / 2;
@@ -272,6 +300,8 @@ export function buildTorso(sys, M0, lm, o, gender = 'female') {
     }
   }
 
+  // 侧缝前后等长（衣长过腰的款：下摆侧缝点上提差值）
+  if (!toWaist) { const end = fr.some(q => q.name === 'SLT') ? 'SLT' : 'SH'; if (fr.some(q => q.name === end) && back.some(q => q.name === end)) equalizeEdge(fr, back, 'UA', end, end, { x: 0, y: 1 }); }
   const dartNames = { front: ['BDa', 'WDa', 'W2a'].filter(n => fr.some(p => p.name === n)), back: ['SDa', 'WDa', 'W2a'].filter(n => back.some(p => p.name === n)) };
   const frontArm = namedLen(fr, 'SP', 'UA'), backArm = namedLen(back, 'SP', 'UA');
   const wq = (M.W + (o.waistEase ?? 8)) / 4;

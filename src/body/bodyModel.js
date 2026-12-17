@@ -2,6 +2,8 @@
 // 同一份数据同时用于 ① 三维网格 ② 布料碰撞 ③ 制版关键高度（地标）。
 // 坐标：cm，y 向上，地面 y=0，正面朝 +z，人台左侧为 +x。
 
+import { completeM } from './sizes.js';
+
 const ellipsePerim = (a, b) => Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
 
 function catmull(p0, p1, p2, p3, t) {
@@ -9,45 +11,57 @@ function catmull(p0, p1, p2, p3, t) {
   return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
 }
 
-export function createBody(M, gender = 'female') {
+export function createBody(M0, gender = 'female') {
+  const M = completeM(M0, gender);
   const H = M.H, fem = gender === 'female';
-  // ---- 躯干截面关键帧 (高度比例, 围度或直接半径, 前/后深度比) ----
+  // ---- 地标高度：全部由尺码表的长度量推出来（不再按身高比例估）----
+  const yWaist = M.WH;                    // 腰围高
+  const yC7 = yWaist + M.BL - (M.vs || 0); // 第七颈椎点（后颈点）= 腰围高 + 背长（英美尺码背长沿曲线量，减去 vs）
+  const ySNP = yC7 + (fem ? 2 : 2.3);     // 颈侧点比后颈点高约 2 cm（原型后领深）
+  const ySP = ySNP - (fem ? 4.8 : 5.4);   // 肩点：肩斜约 20°
+  const yBust = ySNP - M.BD * 0.94;       // 胸高沿体表量，竖直落差约 0.94 倍
+  const yArmpit = yC7 - M.BL * (fem ? 0.47 : 0.48);  // 腋窝水平：比 BP 高约 3 cm
+  const yHip = yWaist - M.WL, yCrotch = yWaist - M.CR;
+  const yC = yCrotch + 1.5;               // 躯干截面最下一档（裆底）
+  const yNeckTop = ySNP + 0.04 * H;       // 颈部
+  // ---- 躯干截面关键帧 (高度, 围度或直接半径, 前/后深度比) ----
+  const mid = (a, b, t) => a + (b - a) * t;
   const keys = fem ? [
-    [0.452, { c: M.Hp * 0.50, kF: .80, kB: .90 }],
-    [0.468, { c: M.Hp * 0.86, kF: .72, kB: .86 }],
-    [0.510, { c: M.Hp, kF: .70, kB: .86 }],
-    [0.565, { c: (M.Hp + M.W) / 2 + 1, kF: .70, kB: .76 }],
-    [0.615, { c: M.W, kF: .72, kB: .68 }],
-    [0.665, { c: M.W + (M.B - M.W) * 0.42, kF: .74, kB: .66 }],
-    [0.720, { c: M.B, kF: .98, kB: .60 }],
-    [0.750, { c: M.B * 0.95, kF: .74, kB: .62 }],
-    [0.785, { c: M.B * 0.93, kF: .60, kB: .58 }],
-    [0.808, { rx: M.S / 2 - 2.2, rzF: 6.5, rzB: 7.5 }],
-    [0.822, { rx: 9.0, rzF: 6.0, rzB: 6.5 }],
-    [0.835, { c: M.N, kF: .92, kB: .92 }],
-    [0.875, { c: M.N * 0.93, kF: .92, kB: .92 }],
+    [yC, { c: M.Hp * 0.50, kF: .80, kB: .90 }],
+    [yC + 0.016 * H, { c: M.Hp * 0.86, kF: .72, kB: .86 }],
+    [yHip, { c: M.Hp, kF: .70, kB: .86 }],
+    [mid(yHip, yWaist, 0.52), { c: (M.Hp + M.W) / 2 + 1, kF: .70, kB: .76 }],
+    [yWaist, { c: M.W, kF: .72, kB: .68 }],
+    [mid(yWaist, yBust, 0.47), { c: M.W + (M.B - M.W) * 0.42, kF: .74, kB: .66 }],
+    [yBust, { c: M.B, kF: .98, kB: .60 }],
+    [mid(yBust, ySP, 0.3), { c: M.B * 0.95, kF: .74, kB: .62 }],
+    [mid(yBust, ySP, 0.62), { c: M.B * 0.93, kF: .60, kB: .58 }],
+    [ySP - 0.3, { rx: M.S / 2 - 2.2, rzF: 6.5, rzB: 7.5 }],
+    [mid(ySP, ySNP, 0.55), { rx: 9.0, rzF: 6.0, rzB: 6.5 }],
+    [ySNP, { c: M.N, kF: .92, kB: .92 }],
+    [yNeckTop, { c: M.N * 0.93, kF: .92, kB: .92 }],
   ] : [
-    [0.452, { c: M.Hp * 0.50, kF: .80, kB: .86 }],
-    [0.468, { c: M.Hp * 0.88, kF: .74, kB: .82 }],
-    [0.510, { c: M.Hp, kF: .74, kB: .82 }],
-    [0.565, { c: (M.Hp + M.W) / 2, kF: .74, kB: .74 }],
-    [0.610, { c: M.W, kF: .76, kB: .70 }],
-    [0.665, { c: M.W + (M.B - M.W) * 0.5, kF: .74, kB: .68 }],
-    [0.720, { c: M.B, kF: .78, kB: .66 }],
-    [0.750, { c: M.B * 1.0, kF: .68, kB: .64 }],
-    [0.785, { c: M.B * 0.97, kF: .60, kB: .58 }],
-    [0.808, { rx: M.S / 2 - 2.4, rzF: 7.5, rzB: 8.5 }],
-    [0.822, { rx: 10.0, rzF: 6.8, rzB: 7.2 }],
-    [0.835, { c: M.N, kF: .92, kB: .92 }],
-    [0.875, { c: M.N * 0.93, kF: .92, kB: .92 }],
+    [yC, { c: M.Hp * 0.50, kF: .80, kB: .86 }],
+    [yC + 0.016 * H, { c: M.Hp * 0.88, kF: .74, kB: .82 }],
+    [yHip, { c: M.Hp, kF: .74, kB: .82 }],
+    [mid(yHip, yWaist, 0.52), { c: (M.Hp + M.W) / 2, kF: .74, kB: .74 }],
+    [yWaist, { c: M.W, kF: .76, kB: .70 }],
+    [mid(yWaist, yBust, 0.5), { c: M.W + (M.B - M.W) * 0.5, kF: .74, kB: .68 }],
+    [yBust, { c: M.B, kF: .78, kB: .66 }],
+    [mid(yBust, ySP, 0.3), { c: M.B * 1.0, kF: .68, kB: .64 }],
+    [mid(yBust, ySP, 0.62), { c: M.B * 0.97, kF: .60, kB: .58 }],
+    [ySP - 0.3, { rx: M.S / 2 - 2.4, rzF: 7.5, rzB: 8.5 }],
+    [mid(ySP, ySNP, 0.55), { rx: 10.0, rzF: 6.8, rzB: 7.2 }],
+    [ySNP, { c: M.N, kF: .92, kB: .92 }],
+    [yNeckTop, { c: M.N * 0.93, kF: .92, kB: .92 }],
   ];
-  const K = keys.map(([f, k]) => {
+  const K = keys.map(([y, k]) => {
     let rx, rzF, rzB;
     if (k.c) {
       rx = k.c * 2 / (ellipsePerim(1, k.kF) + ellipsePerim(1, k.kB));
       rzF = rx * k.kF; rzB = rx * k.kB;
     } else ({ rx, rzF, rzB } = k);
-    return { y: f * H, rx, rzF, rzB };
+    return { y, rx, rzF, rzB };
   });
   const y0 = K[0].y, y1 = K[K.length - 1].y, STEP = 0.5;
   const nT = Math.ceil((y1 - y0) / STEP) + 1;
@@ -69,12 +83,12 @@ export function createBody(M, gender = 'female') {
   const maxR = y => { const s = torsoAt(Math.min(y1, Math.max(y0, y))); return Math.max(s.rx, s.rzF, s.rzB); };
 
   // ---- 地标 (制版用) ----
-  const hipS = torsoAt(0.51 * H);
+  const hipS = torsoAt(yHip);
   const lm = {
-    H, yNeck: 0.835 * H, yNeckTop: y1, ySP: 0.808 * H - 0.5, yArmpit: 0.75 * H, yBust: 0.72 * H,
-    yWaist: (fem ? 0.615 : 0.61) * H, yHip: 0.51 * H, yCrotch: 0.452 * H - 1.5, yKnee: 0.285 * H,
+    H, yNeck: yC7, ySNP, yNeckTop: y1, ySP, yArmpit, yBust,
+    yWaist, yHip, yCrotch, yKnee: 0.285 * H,
     yAnkle: 0.045 * H, legX: hipS.rx * 0.56,
-    bpX: fem ? M.B * 0.11 : M.B * 0.11,
+    bpX: M.BS / 2, SL: M.SL,
   };
 
   // ---- 四肢链 ----
@@ -82,9 +96,10 @@ export function createBody(M, gender = 'female') {
   const legChain = side => {
     // 双脚略分开站立，大腿内侧留出布料空间
     const s = side, x = lm.legX * s;
+    const c = yC; // 裆底高度：腿长随股上变化
     return [
-      { x: x, y: 0.475 * H, z: 0, r: thigh },
-      { x: x * 1.06, y: 0.40 * H, z: 0, r: M.Hp * 0.52 / (2 * Math.PI) },
+      { x: x, y: c * 1.051, z: 0, r: thigh },
+      { x: x * 1.06, y: c * 0.885, z: 0, r: M.Hp * 0.52 / (2 * Math.PI) },
       { x: x * 1.2, y: 0.285 * H, z: 0.3, r: M.Hp * 0.38 / (2 * Math.PI) },
       { x: x * 1.26, y: 0.215 * H, z: -0.6, r: M.Hp * 0.37 / (2 * Math.PI) },
       { x: x * 1.36, y: 0.065 * H, z: -0.3, r: M.Hp * 0.235 / (2 * Math.PI) },
@@ -94,10 +109,10 @@ export function createBody(M, gender = 'female') {
   const ALPHA = 45 * Math.PI / 180; // A 字姿态
   const ua = M.A / (2 * Math.PI);
   const armChain = side => {
-    const J = { x: side * (M.S / 2 - 3.5), y: 0.8 * H - 2.5, z: -0.5 };
+    const J = { x: side * (M.S / 2 - 3.5), y: ySP - 2.5, z: -0.5 };
     const d = { x: side * Math.sin(ALPHA), y: -Math.cos(ALPHA), z: 0 };
     const at = (s, r) => ({ x: J.x + d.x * s, y: J.y + d.y * s, z: J.z + d.z * s, r, s });
-    const L1 = 0.186 * H, L2 = 0.146 * H;
+    const L1 = M.SL * 0.57 + 2.5, L2 = M.SL * 0.43;   // 上臂 / 前臂（袖长从肩点量，关节在肩点内侧下方）
     return {
       J, d, out: { x: side * Math.cos(ALPHA), y: Math.sin(ALPHA), z: 0 },
       pts: [at(0, ua * 1.15), at(L1 * 0.4, ua * 1.02), at(L1, ua * 0.82), at(L1 + L2 * 0.3, ua * 0.84), at(L1 + L2, ua * 0.58)],
@@ -106,7 +121,7 @@ export function createBody(M, gender = 'female') {
   };
   const arms = [armChain(1), armChain(-1)];
   const legs = [legChain(1), legChain(-1)];
-  const head = { x: 0, y: 0.93 * H + 2.5, z: 1, rx: 0.047 * H, ry: 0.068 * H, rz: 0.058 * H };
+  const head = { x: 0, y: y1 + 0.068 * H - 3.5, z: 1, rx: 0.047 * H, ry: 0.068 * H, rz: 0.058 * H };
   const feet = [1, -1].map(s => ({ x: s * lm.legX * 1.38, y: 0.02 * H, z: 4, rx: 4.2, ry: 0.022 * H, rz: 0.075 * H }));
   const ellipsoids = [head, ...arms.map(a => a.hand), ...feet];
   const armRadiusAt = s => { // 沿手臂距离 s 处半径

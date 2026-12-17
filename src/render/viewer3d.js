@@ -4,6 +4,7 @@ import { OrbitControls } from '../../vendor/OrbitControls.js';
 import { RoomEnvironment } from '../../vendor/RoomEnvironment.js';
 import { makeTrimObject, laceTexture, fringeTexture, edgeTexture, EDGE_TRIMS } from './trims.js';
 import { buildFormMesh, formTapes } from '../body/formMesh.js';
+import { formHardware, linenMaterial } from './formStand.js';
 import { maxPixelRatio, isPhone, isTouch } from '../ui/device.js';
 import { fabricTextures } from './textures.js';
 
@@ -119,47 +120,34 @@ export class Viewer3D {
   }
 
   // ---------------- 人台 ----------------
-  setBody(body) {
+  /** 人台：美式 Wolf 立裁人台。opts.arms 装布手臂（做袖子时）；opts.legs 换成裤装人台（做裤子时） */
+  setBody(body, opts = {}) {
     this.body = body;
+    this.formOpts = { arms: !!opts.arms, legs: !!opts.legs };
+    this.bodyGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); });
     this.bodyGroup.clear();
-    // 一体无缝人台（亚麻包覆）
-    const fm = buildFormMesh(body, 0.9);
+    const fm = buildFormMesh(body, 0.9, this.formOpts);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(fm.positions, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(fm.normals, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(fm.uvs, 2));
     geo.setIndex(new THREE.BufferAttribute(fm.indices, 1));
-    const lt = fabricTextures('linen', { color: '#e9dcc4', size: 512, normalStrength: 1.6, seed: 3 });
-    const rep = t => { const c = t.clone(); c.needsUpdate = true; c.repeat.set(1, 1); return c; };
-    const mat = this.bodyMat = new THREE.MeshPhysicalMaterial({
-      color: '#dccbb0', normalMap: rep(lt.normalMap), normalScale: new THREE.Vector2(0.35, 0.35),
-      roughness: 0.92, sheen: 0.45, sheenRoughness: 0.6, sheenColor: new THREE.Color('#fff1dc'),
-    });
+    if (!this._linenTex) {
+      const lt = fabricTextures('linen', { color: '#e9dcc4', size: 512, normalStrength: 1.6, seed: 3 });
+      const c = lt.normalMap.clone(); c.needsUpdate = true; c.repeat.set(1, 1); this._linenTex = { normalMap: c };
+    }
+    const mat = this.bodyMat = linenMaterial(THREE, this._linenTex);
     const form = new THREE.Mesh(geo, mat);
     form.castShadow = true; form.receiveShadow = true;
     this.bodyGroup.add(form);
-    // 黑色斜纹标记带
-    const tapeMat = new THREE.MeshStandardMaterial({ color: '#2a2224', roughness: 0.75 });
-    for (const t of formTapes(body, fm.sdf, fm.grad)) {
-      const curve = new THREE.CatmullRomCurve3(t.pts.map(p => new THREE.Vector3(p[0], p[1], p[2])), t.closed, 'centripetal');
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, t.pts.length * 3, 0.13, 6, t.closed), tapeMat);
-      tube.scale.set(1, 1, 1); tube.castShadow = false; tube.receiveShadow = true;
-      this.bodyGroup.add(tube);
-    }
-    // 胡桃木颈盖（立裁人台的标志）
-    const s = body.torsoAt(body.y1 - 0.2);
-    const walnut = new THREE.MeshPhysicalMaterial({ color: '#5b3a28', roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.2 });
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(s.rx + 0.35, s.rx + 0.5, 1.6, 48), walnut);
-    cap.scale.z = (s.rzF + s.rzB) / 2 / s.rx; cap.position.set(0, body.y1 + 0.5, (s.rzF - s.rzB) / 4);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(1.6, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#c9a46a', roughness: 0.25, metalness: 0.9 }));
-    knob.position.set(0, body.y1 + 1.3, 0);
-    cap.castShadow = true; this.bodyGroup.add(cap, knob);
+    // 黑色斜纹标记带 + 金属颈盖 / 臂板 / 底板 + 铸铁底座
+    this.bodyGroup.add(formHardware(THREE, body, fm, formTapes(body, fm.sdf, fm.grad, fm.opts)));
     // 可选头部（连帽款需要）：抽象雕塑头 + 黄铜颈杆
     const hg = this.headGroup = new THREE.Group();
     const E = body.head;
     const head = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), mat);
     head.scale.set(E.rx, E.ry, E.rz); head.position.set(E.x, E.y, E.z); head.castShadow = true;
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 6, 16), new THREE.MeshStandardMaterial({ color: '#c9a46a', roughness: 0.25, metalness: 0.9 }));
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 6, 16), new THREE.MeshStandardMaterial({ color: '#d9dde0', roughness: 0.2, metalness: 1 }));
     rod.position.set(0, body.y1 + 3, 0);
     hg.add(head, rod); hg.visible = !!this.showHead; this.bodyGroup.add(hg);
     this.controls.target.set(0, body.H * 0.56, 0);

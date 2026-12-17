@@ -4,7 +4,7 @@ import { bumpUid } from './geom.js';
 export const state = {
   unit: 'cm',
   gender: 'female',
-  sizeId: '160/84A',
+  sizeId: '9AR',         // 默认体系是文化式，用它的尺码表（JIS 9AR）
   M: null,               // 当前人台尺寸
   garmentId: 'dress',
   system: 'bunka', formulas: [],

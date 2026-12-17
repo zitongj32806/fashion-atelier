@@ -6,7 +6,7 @@ import { GARMENTS, getGarment, CATS } from '../patterns/blocks.js';
 import { SYSTEMS, getSystem } from '../patterns/systems.js';
 import { FABRICS, PRINTS, getFabric, FABRIC_GROUPS } from '../render/fabrics.js';
 import { TRIMS, EDGE_TRIMS, TRIM_GROUPS } from '../render/trims.js';
-import { SIZES, MEASURE_FIELDS } from '../body/sizes.js';
+import { MEASURE_FIELDS, sizesFor, chartOf, systemOfSize, SIZES } from '../body/sizes.js';
 import { canUseFabric, canUseTrim, canUseGarment, GARMENT_LEVEL, profile, level, ownedDyes, canFreeColor, DYES } from '../game/progress.js';
 import { fabricThumb, trimThumb, edgeThumb } from '../render/thumbs.js';
 import { TRIM_PRICE } from '../render/trims.js';
@@ -269,12 +269,13 @@ function body() {
   const fields = MEASURE_FIELDS.map(f => `<div class="row"><span>${f.zh}</span><input type="number" data-m="${f.key}" step="${state.unit === 'in' ? 0.25 : 0.5}" value="${toDisplay(state.M[f.key]).toFixed(state.unit === 'in' ? 2 : 1)}"><output>${U}</output></div>`).join('');
   return `<h3>人台</h3>
     <div class="seg" style="margin-bottom:10px"><button data-gd="female" class="${state.gender === 'female' ? 'on' : ''}">女性人台</button><button data-gd="male" class="${state.gender === 'male' ? 'on' : ''}">男性人台</button></div>
-    <h3>号型</h3><p class="note">参照 GB/T 1335 5·4 系列 A 体型；也可直接输入自定义尺寸。</p>
-    <div class="chips">${SIZES[state.gender].map(s => `<button data-sz="${s.id}" class="${s.id === state.sizeId ? 'on' : ''}">${s.id}</button>`).join('')}<button data-sz="custom" class="${state.sizeId === 'custom' ? 'on' : ''}">自定义</button></div>
+    <h3>号型</h3><p class="note">「${esc(getSystem(state.system).short)}」用它自己的尺码表：${esc(state.gender === 'male' ? chartOf('gb').zh : chartOf(state.system).zh)}${state.gender === 'male' && state.system !== 'gb' ? '（男装统一用国标）' : ''}。也可以直接输入你们课上用的尺寸。</p>
+    <div class="chips">${sizesFor(state.gender, state.system).map(s => `<button data-sz="${s.id}" class="${s.id === state.sizeId ? 'on' : ''}">${esc(s.label || s.id)}</button>`).join('')}<button data-sz="custom" class="${state.sizeId === 'custom' ? 'on' : ''}">自定义</button></div>
+    ${!sizesFor(state.gender, state.system).some(s => s.id === state.sizeId) && state.sizeId !== 'custom' ? `<p class="note">当前号型 <b>${esc(state.sizeId)}</b> 来自「${esc(chartOf(systemOfSize(state.gender, state.sizeId) || 'gb').zh)}」（例如订单指定的号型），照样可以用这套方法制版。</p>` : ''}
     ${fields}
     <div class="row2"><button id="bdApply" class="pri">应用尺寸</button></div>
     <h3>显示</h3><label class="chk"><input type="checkbox" id="bdHead" ${state.showHead ? 'checked' : ''}> 显示雕塑头部（连帽款会自动显示）</label>
-    <p class="note">人台上的黑色标记带：前中/后中线、侧缝、公主线、肩线，以及胸围、腰围、臀围、领围线。拖动 3D 窗口旋转，滚轮缩放，右键平移。</p>`;
+    <p class="note">人台是美式 Wolf 立裁人台：米白亚麻包布、黑色斜纹标记带（前中 / 后中、侧缝、前后公主线、肩线、领根线、胸 / 腰 / 臀围线），金属颈盖和臂板、铸铁底座。做裤子时自动换成带腿的裤装人台，做袖子时自动装上布手臂。拖动 3D 窗口旋转，滚轮缩放，右键平移。</p>`;
 }
 bind.body = () => {
   el.querySelectorAll('[data-gd]').forEach(b => b.onclick = () => api.setGender(b.dataset.gd));

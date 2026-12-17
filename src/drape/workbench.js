@@ -10,6 +10,7 @@ import { state, projectJSON } from '../core/store.js';
 import { uid } from '../core/geom.js';
 import { createBody } from '../body/bodyModel.js';
 import { buildFormMesh, formTapes } from '../body/formMesh.js';
+import { formHardware, linenMaterial } from '../render/formStand.js';
 import { buildGarment } from '../sim/garment3d.js';
 import { locate } from '../sim/mesher.js';
 import { autoLayout } from '../patterns/blocks.js';
@@ -71,27 +72,26 @@ export async function openDrape(X, opts = {}) {
   const formGroup = new THREE.Group(), tapeGroup = new THREE.Group(), pinGroup = new THREE.Group(), fxGroup = new THREE.Group(), supGroup = new THREE.Group(), layerGroup = new THREE.Group(), tackGroup = new THREE.Group();
   scene.add(formGroup, tapeGroup, pinGroup, fxGroup, supGroup, layerGroup, tackGroup);
   let body = null, lm = null, fm = null, formMesh = null, M = null, gender = null, stdTapePts = [], tapePts = [];
-  let fmA = null, fmN = null, meshA = null, meshN = null;   // 带手臂 / 不带手臂的人台
+  let fmA = null, fmN = null, meshA = null, meshN = null, hwA = null, hwN = null;   // 带手臂 / 不带手臂的人台（含金属件）
   function setForm(M2, g2) {
     if (body && M && JSON.stringify(M) === JSON.stringify(M2) && gender === g2) return;
     M = { ...M2 }; gender = g2;
     formGroup.clear();
-    body = createBody(M, gender); lm = body.lm; fm = fmA = buildFormMesh(body, 0.9); fmN = null; meshN = null;
+    body = createBody(M, gender); lm = body.lm; fm = fmA = buildFormMesh(body, 0.9, { arms: true, legs: false }); fmN = null; meshN = null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(fm.positions, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(fm.normals, 3)); geo.setIndex(new THREE.BufferAttribute(fm.indices, 1));
     formMesh = meshA = new THREE.Mesh(geo, formMat); formGroup.add(formMesh); S.armsOn = true;
-    const tapeMat = new THREE.MeshStandardMaterial({ color: '#2a2224', roughness: 0.75 });
-    const tapes = formTapes(body, fm.sdf, fm.grad);
-    for (const t of tapes) { const curve = new THREE.CatmullRomCurve3(t.pts.map(p => new THREE.Vector3(p[0], p[1], p[2])), t.closed, 'centripetal'); formGroup.add(new THREE.Mesh(new THREE.TubeGeometry(curve, t.pts.length * 3, 0.16, 6, t.closed), tapeMat)); }
-    stdTapePts = tapes.flatMap(t => t.pts);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, Math.max(10, body.y0), 16), new THREE.MeshStandardMaterial({ color: '#6d5a46', roughness: 0.5 })); pole.position.y = body.y0 / 2; formGroup.add(pole);
+    // Wolf 人台：标记带、金属件、底座跟着「装手臂 / 不装手臂」两套一起换
+    const tA = formTapes(body, fmA.sdf, fmA.grad, fmA.opts);
+    hwA = formHardware(THREE, body, fmA, tA); formGroup.add(hwA); hwN = null;
+    stdTapePts = tA.flatMap(t => t.pts);
     camera.position.set(55, lm.yBust + 20, 170); controls.target.set(0, (lm.yWaist + lm.yNeck) / 2 - 4, 0); controls.update();
   }
   // 支撑物（垫棉、裙撑）：和人台合在一起算「表面」
   let SUP = buildSupports(null);
   const sdfAll = (x, y, z) => SUP.any ? Math.min(fm.sdf(x, y, z), SUP.sdf(x, y, z)) : fm.sdf(x, y, z);
   const gradAll = (x, y, z) => SUP.any && SUP.sdf(x, y, z) < fm.sdf(x, y, z) ? SUP.grad(x, y, z) : fm.grad(x, y, z);
-  const formMat = new THREE.MeshStandardMaterial({ color: '#dccbb0', roughness: 0.9 });
+  const formMat = linenMaterial(THREE, null);
   /** 不带手臂的人台：布直接碰人台的距离场（不会被手臂卡住、扯长） */
   function noArmCollide(p, i, margin, nn) {
     const x = p[i], y = p[i + 1], z = p[i + 2], d = fmN.sdf(x, y, z); if (d >= margin) return false;
@@ -102,12 +102,13 @@ export async function openDrape(X, opts = {}) {
   /** 装上 / 取下手臂：真实的立裁人台没有手臂，披衣身时手臂会把布卡住；做袖子时再装上 */
   function useArms(on) {
     if (!on && !fmN) {
-      fmN = buildFormMesh(body, 0.9, { arms: false });
+      fmN = buildFormMesh(body, 0.9, { arms: false, legs: false, grid: false });
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(fmN.positions, 3)); g.setAttribute('normal', new THREE.BufferAttribute(fmN.normals, 3)); g.setIndex(new THREE.BufferAttribute(fmN.indices, 1));
       meshN = new THREE.Mesh(g, formMat); formGroup.add(meshN);
+      hwN = formHardware(THREE, body, fmN, formTapes(body, fmN.sdf, fmN.grad, fmN.opts)); formGroup.add(hwN);
     }
     S.armsOn = !!on; fm = on ? fmA : fmN; formMesh = on ? meshA : meshN;
-    meshA.visible = !!on; if (meshN) meshN.visible = !on;
+    meshA.visible = !!on; if (meshN) meshN.visible = !on; if (hwA) hwA.visible = !!on; if (hwN) hwN.visible = !on;
     if (S.G) { S.G.sim.collider = SUP.collide(baseCollide()); S.G.sim.wake(); }
   }
   function surfaceAt(x, y, z, off) {

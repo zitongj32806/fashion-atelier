@@ -3,7 +3,7 @@ import { state, on, commit, undo, redo, resetHistory, projectJSON, loadProject, 
 import { setUnit } from './core/units.js';
 import { uid, bbox } from './core/geom.js';
 import { createBody } from './body/bodyModel.js';
-import { getSize, DEFAULT_SIZE } from './body/sizes.js';
+import { getSize, DEFAULT_SIZE, systemOfSize, equivalentSize, defaultSizeFor, completeM } from './body/sizes.js';
 import { GARMENTS, getGarment, draftGarment, defaultParams } from './patterns/blocks.js';
 import { makePiece, clonePieces, edgeLength } from './patterns/piece.js';
 import { buildGarment , applyFabricBody } from './sim/garment3d.js';
@@ -16,7 +16,7 @@ import { openExport, download, getDownloads } from './ui/exportDialog.js';
 import { addContentPrint } from './ui/printPages.js';
 import { initPanels, render as renderPanel, showTab, setThumbs } from './ui/panels.js';
 import { loadProfile, canUseFabric, canUseTrim, canUseGarment, profile } from './game/progress.js';
-import { initHUD, renderTop, openShop, openMap, photoFromStudio, dlg, closeDlg, closeMap, endRunway } from './ui/hud.js';
+import { initHUD, renderTop, openShop, openMap, photoFromStudio, dlg, closeDlg, closeMap, endRunway, session } from './ui/hud.js';
 import { leavePhoto, photoOpen } from './ui/photo.js';
 import { isPhone, isTouch, sideIsDrawer } from './ui/device.js';
 import * as sfx from './ui/sfx.js';
@@ -52,9 +52,18 @@ const toolHints = {
 };
 
 // ================= 人台与服装 =================
+/** 人台要不要装手臂 / 换成带腿的裤装人台：看当前衣片里有没有袖子、裤腿 */
+function formNeeds() {
+  const z = new Set((state.pieces || []).map(p => p.zone && p.zone.type));
+  return { arms: z.has('arm'), legs: z.has('leg') };
+}
 function rebuildBody() {
   body = createBody(state.M, state.gender);
-  viewer.setBody(body);
+  viewer.setBody(body, formNeeds());
+}
+function syncForm() {
+  const n = formNeeds(), f = viewer.formOpts || {};
+  if (viewer.body !== body || f.arms !== n.arms || f.legs !== n.legs) viewer.setBody(body, n);
 }
 function applyFabricPhysics(id) {
   const f = getFabric(id);
@@ -103,6 +112,7 @@ function fabricOf(I) {
 }
 /** 重建布料模拟。transfer=true 时保留当前垂坠状态（实时修改用） */
 function rebuild(transfer = true) {
+  syncForm();
   const prev = transfer ? G : null;
   try {
     G = buildGarment({ pieces: state.pieces, seams: state.seams, trims: state.trims, body, spacing: state.physics.spacing, prev, fabricOf });
@@ -149,7 +159,7 @@ const api = {
     if (!canUseGarment(id)) { toast('这个服型还没解锁：升级后可用'); openShop('garment'); return; }
     const g = getGarment(id);
     if (g.gender !== state.gender) {
-      state.gender = g.gender; state.sizeId = DEFAULT_SIZE[g.gender]; state.M = getSize(g.gender, state.sizeId);
+      state.gender = g.gender; state.sizeId = defaultSizeFor(g.gender, state.system); state.M = getSize(g.gender, state.sizeId);
       rebuildBody();
     }
     newGarment(id); setGarmentFabricDefault(id);
@@ -185,7 +195,14 @@ const api = {
       b.querySelector('#sysCancel').onclick = () => { closeDlg(); renderPanel(); };
       return;
     }
+    // 号型跟着换成新体系尺码表里最接近的码（当前号型属于旧体系的表、而且没有订单指定号型时）
+    const oldSys = state.system;
     state.system = id;
+    let sizeMoved = '';
+    if (mode !== 'keep' && state.sizeId !== 'custom' && !session.order && systemOfSize(state.gender, state.sizeId) === oldSys && state.gender === 'female') {
+      const nid = equivalentSize(state.gender, state.sizeId, id);
+      if (nid && nid !== state.sizeId) { sizeMoved = `，号型换成 ${nid}`; state.sizeId = nid; state.M = getSize(state.gender, nid); rebuildBody(); }
+    }
     if (mode === 'keep') {
       try { state.formulas = draftGarment(state.garmentId, state.M, body.lm, state.params, id).formulas; } catch (_) {}
       commit('制版体系'); refreshAll();
@@ -193,7 +210,7 @@ const api = {
       return;
     }
     newGarment(state.garmentId); rebuild(false); editor.fit(); commit('制版体系'); refreshAll(); viewer.frame();
-    toast('已按「' + name + '」重新制版（可撤销）');
+    toast('已按「' + name + '」重新制版' + sizeMoved + '（可撤销）');
   },
   resetParams() { newGarment(state.garmentId); rebuild(true); editor.fit(); commit('恢复默认'); refreshAll(); },
   setFabric(patch, preview = false) {
@@ -242,7 +259,7 @@ const api = {
   simStats: () => ({ n: G ? G.sim.n : 0, sew: G ? G.sim.sew.i.length / 2 : 0, status: statusText(), ms: stepMs.toFixed(1), paused }),
   setGender(g) {
     if (g === state.gender) return;
-    state.gender = g; state.sizeId = DEFAULT_SIZE[g]; state.M = getSize(g, state.sizeId);
+    state.gender = g; state.sizeId = defaultSizeFor(g, state.system); state.M = getSize(g, state.sizeId);
     rebuildBody();
     const id = getGarment(state.garmentId).gender === g ? state.garmentId : (g === 'female' ? 'dress' : 'shirt');
     newGarment(id, id === state.garmentId); if (id !== state.garmentId) setGarmentFabricDefault(id);
@@ -415,6 +432,9 @@ function boot() {
   loadWardrobe(); loadProfile();
   state.flags = {};
   const restored = loadAutosave();
+  // 尺码表数据更新过（背长、腰长、胸高等）：标准号型一律按最新的尺码表取；自定义尺寸只补全缺的量
+  if (state.sizeId && state.sizeId !== 'custom') state.M = getSize(state.gender, state.sizeId);
+  else if (state.M) state.M = completeM(state.M, state.gender);
   if (!state.M) state.M = getSize(state.gender, state.sizeId);
   setUnit(state.unit);
   if (window.innerWidth < 860 || isPhone) state.physics.spacing = Math.max(state.physics.spacing, 3.2);
@@ -732,7 +752,7 @@ boot();
 if ('serviceWorker' in navigator && location.protocol === 'https:' && window.top === window && !/claude\.ai|claudeusercontent/.test(location.hostname)) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
   // 网站更新后，开着的页面还是旧版：隔一会儿看一下 version.json，有新版就在左下角提示刷新
-  const BUILD = '2026-12-16c';
+  const BUILD = '2026-12-17a';
   let shown = false;
   const check = () => {
     if (shown || document.hidden) return;

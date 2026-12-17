@@ -1,11 +1,44 @@
 // 服型库：按体系自动制版的 24 个服型，全部参数化、按部位分组
 import { makePiece, symFull, assemble, S, P, C } from './piece.js';
-import { buildTorso, buildSleeve, bandCollar, shirtCollar, notchCollar, addLapel, buildSkirt, pencilBack, buildGores, buildPants, splitPoly, princessSplit, DART_LOCS, namedLen } from './build.js';
+import { buildTorso, buildSleeve, bandCollar, shirtCollar, notchCollar, addLapel, buildSkirt, pencilBack, buildGores, buildPants, splitPoly, princessSplit, DART_LOCS, namedLen, equalizeEdge, nudge } from './build.js';
 import { BLOCK_EASE } from './systems.js';
 import { bbox } from '../core/geom.js';
-import { edgeLength } from './piece.js';
+import { edgeLength, edgePath, mirrorPartner } from './piece.js';
 import { fixEdge } from '../sim/fitcheck.js';
 /** 腰线缝：把裙片腰线调到与上身腰线等长（移动侧腰点，等于自动调整省量） */
+/** 移动轮廓上第 i 个点，并把它与前后命名点之间的曲线点按比例一起带过去（闭合轮廓，首尾相接） */
+function nudgeIdx(pts, i, dx, dy) {
+  const n = pts.length;
+  let a = (i - 1 + n) % n, sa = 1; while (!pts[a].name && sa < n) { a = (a - 1 + n) % n; sa++; }
+  let b = (i + 1) % n, sb = 1; while (!pts[b].name && sb < n) { b = (b + 1) % n; sb++; }
+  for (let k = 1; k < sa; k++) { const j = (i - k + n) % n, t = 1 - k / sa; pts[j].x += dx * t; pts[j].y += dy * t; }
+  for (let k = 1; k < sb; k++) { const j = (i + k) % n, t = 1 - k / sb; pts[j].x += dx * t; pts[j].y += dy * t; }
+  pts[i].x += dx; pts[i].y += dy;
+}
+/**
+ * 缝合边等长：侧缝、公主线两边量出来不一样长时，较长一片把下端点（下摆）沿缝边缩回差值。
+ * 对称片的镜像点同时移动。裤子侧缝在 pantsPieces 里已经按腰口调好，这里差值为 0 不动。
+ */
+function matchSeams(out, kinds = ['side', 'princess', 'collar', 'hood']) {
+  const map = Object.fromEntries(out.pieces.map(p => [p.id, p]));
+  for (const s of out.seams) {
+    if (!kinds.includes(s.kind) || s.mirrored) continue;
+    const A = map[s.a.piece], B = map[s.b.piece]; if (!A || !B || A === B) continue;
+    const onlyA = s.kind === 'collar' || s.kind === 'hood';   // 领子、帽子：只改领 / 帽片，不动衣身领口
+    for (let it = 0; it < 6; it++) {
+      const d = edgeLength(A, s.a.from, s.a.to) - edgeLength(B, s.b.from, s.b.to);
+      if (Math.abs(d) < 0.03) break;
+      const [pc, sd] = onlyA ? [A, s.a] : d > 0 ? [A, s.a] : [B, s.b];
+      const path = edgePath(pc, sd.from, sd.to); if (!path || path.length < 2) break;
+      const ie = path[path.length - 1], e = pc.pts[ie], q = pc.pts[path[path.length - 2]];
+      const L = Math.hypot(q.x - e.x, q.y - e.y) || 1, k = onlyA ? d : Math.abs(d), dx = (q.x - e.x) / L * k, dy = (q.y - e.y) / L * k;
+      const mid = pc.symmetric ? mirrorPartner(pc, e.id) : null;
+      nudgeIdx(pc.pts, ie, dx, dy);
+      if (mid && mid !== e.id) nudgeIdx(pc.pts, pc.pts.findIndex(r => r.id === mid), -dx, dy);
+    }
+  }
+  return out;
+}
 function matchWaist(out) {
   const map = Object.fromEntries(out.pieces.map(p => [p.id, p]));
   for (const s of out.seams) if (s.kind === 'waist') { const A = map[s.a.piece], B = map[s.b.piece]; if (A && B) fixEdge(B, s.b.from, s.b.to, edgeLength(A, s.a.from, s.a.to)); }
@@ -28,7 +61,7 @@ const DART = (loc = 'natural', withWaist = true) => grp('省道', [SEL('胸省�
 const LEN = (zh, def, min, max) => grp('长度与下摆', [L(zh, 'length', def, min, max)]);
 const HEM = (flare = 0, curved = false) => grp('长度与下摆', [L('下摆展开', 'flare', flare, -4, 40), BOOL('圆摆', 'curvedHem', curved)]);
 const FRONT = (ext = 2) => grp('门襟', [L('搭门宽', 'ext', ext, 0, 10, 0.25)]);
-const SLEEVE = (type = 'long', len = lm => Math.round(lm.H * 0.355), cuff = 26, ease_ = 1.5) => grp('袖子', [
+const SLEEVE = (type = 'long', len = lm => Math.round((lm.SL ?? lm.H * 0.316) + 4), cuff = 26, ease_ = 1.5) => grp('袖子', [
   SEL('袖型', 'sleeveType', type, [['long', '长袖'], ['elbow', '合体弯袖'], ['short', '短袖'], ['puff', '泡泡袖'], ['cap', '盖袖']]),
   L('袖长', 'sleeve', len, 6, 78), L('袖口围', 'cuff', cuff, 16, 50), L('袖山高调整', 'capAdj', 0, -5, 6), L('袖山吃势', 'capEase', ease_, 0, 6, 0.25), L('袖肥加大', 'bicepAdj', 0, -4, 14), L('泡泡量', 'puff', 6, 0, 18)]);
 const COLLAR = (type = 'band', h = 3.5) => grp('领子', [SEL('领型', 'collarType', type, [['none', '无领'], ['band', '立领'], ['shirt', '衬衫翻领']]), L('领座高', 'collar', h, 2, 6, 0.25), L('翻领宽', 'collarFall', 4.5, 3, 9, 0.25)]);
@@ -93,6 +126,7 @@ function buttons(t, lm, p, n, from, to, color, scale = 1) {
 // 半身裙拼装
 function skirtPieces(sys, M, lm, p, { idF = 'skirtF', idB = 'skirtB', pencil = false } = {}) {
   const f = buildSkirt(sys, M, lm, p), b = buildSkirt(sys, M, lm, p, true);
+  equalizeEdge(f.half, b.half, 'SW', 'SH', 'SH', { x: 0, y: 1 });   // 前后侧缝等长
   const fd = f.half.filter(q => /a$/.test(q.name || '') && q.name !== 'CBW').map(q => q.name);
   const bd = b.half.filter(q => /a$/.test(q.name || '')).map(q => q.name);
   const front = makePiece({ id: idF, zh: '前裙片', en: 'Skirt Front', pts: symFull(f.half), symmetric: true, darts: fd.flatMap(n => ['P.' + n, 'N.' + n]), zone: { type: 'body', angle: 0 }, tags: [['hem', 'P.SH', 'N.SH'], ['waist', 'P.SW', 'N.SW']] });
@@ -119,6 +153,13 @@ function gorePieces(M, lm, p) {
 // 裤子拼装
 function pantsPieces(sys, M, lm, p) {
   const f = buildPants(sys, M, lm, p), b = buildPants(sys, M, lm, p, true);
+  equalizeEdge(f.pts, b.pts, 'SW', 'SHem', 'SW', { x: 0, y: -1 });   // 前后侧缝等长（较长一片侧腰点下落）
+  // 下裆：后片比前片短 0.7 cm（缝时把后片拔开）；多出来的差值靠抬高后裆点消掉
+  for (let it = 0; it < 5 && f.pts.some(q => q.name === 'IHem'); it++) {
+    const d = namedLen(f.pts, 'CP', 'IHem') - namedLen(b.pts, 'CP', 'IHem') - 0.7;
+    if (Math.abs(d) < 0.05) break;
+    nudge(b.pts, 'CP', 0, d);
+  }
   const short = !f.pts.some(q => q.name === 'IK');
   const fd = f.pts.some(q => q.name === 'WDa') ? ['WDa'] : [], bd = b.pts.some(q => q.name === 'WDa') ? ['WDa'] : [];
   const pieces = [makePiece({ id: 'front', zh: '前裤片', en: 'Trouser Front', pts: f.pts, pair: true, darts: fd, zone: { type: 'leg', angle: 0 }, tags: [['hem', 'SHem', 'IHem'], ['waist', 'CFW', 'SW']] })];
@@ -268,7 +309,7 @@ export const GARMENTS = [
     params: [...PANTS({ knee: 36, hem: 34, hip: 3, low: 4 })], draft(M, lm, p, sys) { const r = pantsPieces(sys, M, lm, { ...p, yoke: true }); const out = assemble(r.pieces, r.seams); out.trims = [{ type: 'stud', piece: 'front', inst: 'main', x: 4, y: lm.yWaist - (p.lowRise || 0) - 3, scale: 0.9 }, { type: 'stud', piece: 'front', inst: 'mirror', x: 4, y: lm.yWaist - (p.lowRise || 0) - 3, scale: 0.9 }]; return { ...out, formulas: r.formulas }; } },
   // ---------------- 上衣 · 外套 ----------------
   { id: 'blouse', cat: 'top', zh: '女衬衫', en: 'Blouse', gender: fem, fabric: 'crepe', desc: '可换领型（立领/翻领/无领）与袖型（长袖/短袖/泡泡袖）',
-    params: [...LEN('衣长（腰下）', 18, 0, 40), ...HEM(2, true), ...FIT(ease('bust', 2), 10, 8), ...FRONT(1.5), ...COLLAR('shirt', 3), ...SLEEVE('puff', lm => Math.round(lm.H * 0.34), 24, 1), ...NECK(), ...SHOULDER(), ...ARM(1), ...DART('side', false)],
+    params: [...LEN('衣长（腰下）', 18, 0, 40), ...HEM(2, true), ...FIT(ease('bust', 2), 10, 8), ...FRONT(1.5), ...COLLAR('shirt', 3), ...SLEEVE('puff', lm => Math.round((lm.SL ?? lm.H * 0.316) + 3), 24, 1), ...NECK(), ...SHOULDER(), ...ARM(1), ...DART('side', false)],
     draft(M, lm, p, sys) {
       const t = buildTorso(sys, M, lm, torsoOpts(lm, p, { ext: p.ext, sideShape: 0.6 }), fem);
       const [f, b] = torsoPieces(t, p, { fPair: true });
@@ -280,7 +321,7 @@ export const GARMENTS = [
       return { ...out, formulas: t.F.formulas };
     } },
   { id: 'jacket', cat: 'top', zh: '女外套基础版', en: 'Basic Jacket (W)', gender: fem, fabric: 'wool', desc: '无领一粒扣，侧胸省，合体弯袖',
-    params: [...LEN('衣长（腰下）', 16, 0, 50), ...FIT(ease('bust', 4), 10, 10), ...FRONT(2.5), ...SLEEVE('elbow', lm => Math.round(lm.H * 0.355), 26, 2.5), ...NECK(), ...SHOULDER(0.8, 0.6), ...ARM(1.5), ...DART('side', false)],
+    params: [...LEN('衣长（腰下）', 16, 0, 50), ...FIT(ease('bust', 4), 10, 10), ...FRONT(2.5), ...SLEEVE('elbow', lm => Math.round((lm.SL ?? lm.H * 0.316) + 3.5), 26, 3.5), ...NECK(), ...SHOULDER(0.8, 0.6), ...ARM(1.5), ...DART('side', false)],
     draft(M, lm, p, sys) {
       const t = buildTorso(sys, M, lm, torsoOpts(lm, p, { ext: p.ext, sideShape: 0.75 }), fem);
       const [f, b] = torsoPieces(t, p, { fPair: true });
@@ -290,10 +331,10 @@ export const GARMENTS = [
       return { ...out, formulas: t.F.formulas };
     } },
   { id: 'blazer', cat: 'top', zh: '驳领西装（女）', en: 'Notched-lapel Blazer', gender: fem, fabric: 'wool', desc: '平驳头、两粒扣、合体弯袖',
-    params: [...LEN('衣长（腰下）', 20, 5, 50), ...FIT(ease('bust', 4), 10, 10), ...FRONT(2.5), ...LAPEL(6), ...SLEEVE('elbow', lm => Math.round(lm.H * 0.355), 26, 2.5), ...SHOULDER(1, 1), ...ARM(1.5), ...DART('side', false)],
+    params: [...LEN('衣长（腰下）', 20, 5, 50), ...FIT(ease('bust', 4), 10, 10), ...FRONT(2.5), ...LAPEL(6), ...SLEEVE('elbow', lm => Math.round((lm.SL ?? lm.H * 0.316) + 3.5), 26, 3.5), ...SHOULDER(1, 1), ...ARM(1.5), ...DART('side', false)],
     draft(M, lm, p, sys) { return lapelGarment(sys, M, lm, p, fem); } },
   { id: 'trench', cat: 'top', zh: '风衣', en: 'Trench Coat', gender: fem, fabric: 'poplin', desc: '双排扣、衬衫翻领、长及膝下',
-    params: [...LEN('衣长（腰下）', 60, 30, 90), ...HEM(6), ...FIT(ease('bust', 12), 22, 14), ...FRONT(8), ...COLLAR('shirt', 3.5), ...SLEEVE('long', lm => Math.round(lm.H * 0.37), 30, 2), ...SHOULDER(1.5, 0.8), ...ARM(3), ...DART('side', false)],
+    params: [...LEN('衣长（腰下）', 60, 30, 90), ...HEM(6), ...FIT(ease('bust', 12), 22, 14), ...FRONT(8), ...COLLAR('shirt', 3.5), ...SLEEVE('long', lm => Math.round((lm.SL ?? lm.H * 0.316) + 6), 30, 3), ...SHOULDER(1.5, 0.8), ...ARM(3), ...DART('side', false)],
     draft(M, lm, p, sys) {
       const t = buildTorso(sys, M, lm, torsoOpts(lm, p, { ext: p.ext, sideShape: 0.3 }), fem);
       const [f, b] = torsoPieces(t, p, { fPair: true });
@@ -307,11 +348,11 @@ export const GARMENTS = [
       return { ...out, formulas: t.F.formulas };
     } },
   { id: 'coat', cat: 'top', zh: '驳领大衣', en: 'Lapel Coat', gender: fem, fabric: 'wool', desc: '长款驳领大衣，宽松一粒扣',
-    params: [...LEN('衣长（腰下）', 55, 25, 85), ...HEM(4), ...FIT(ease('bust', 14), 24, 16), ...FRONT(4), ...LAPEL(3), ...SLEEVE('long', lm => Math.round(lm.H * 0.37), 32, 2.5), ...SHOULDER(2, 0.8), ...ARM(3.5), ...DART('side', false)],
+    params: [...LEN('衣长（腰下）', 55, 25, 85), ...HEM(4), ...FIT(ease('bust', 14), 24, 16), ...FRONT(4), ...LAPEL(3), ...SLEEVE('long', lm => Math.round((lm.SL ?? lm.H * 0.316) + 6), 32, 3), ...SHOULDER(2, 0.8), ...ARM(3.5), ...DART('side', false)],
     draft(M, lm, p, sys) { return lapelGarment(sys, M, lm, p, fem, 1); } },
   // ---------------- 男装 ----------------
   { id: 'shirt', cat: 'men', zh: '男衬衫', en: "Men's Shirt", gender: male, fabric: 'poplin', desc: '立领或衬衫翻领、门襟、圆摆，一片长袖',
-    params: [...LEN('衣长（腰下）', 26, 10, 45), ...HEM(0, true), ...FIT(20, 18, 12), ...FRONT(1.75), ...COLLAR('band', 3.5), ...SLEEVE('long', lm => Math.round(lm.H * 0.36), 25, 0.6), ...NECK(), ...SHOULDER(1), ...ARM(1.5)],
+    params: [...LEN('衣长（腰下）', 26, 10, 45), ...HEM(0, true), ...FIT(20, 18, 12), ...FRONT(1.75), ...COLLAR('band', 3.5), ...SLEEVE('long', lm => Math.round((lm.SL ?? lm.H * 0.316) + 5), 25, 0.6), ...NECK(), ...SHOULDER(1), ...ARM(1.5)],
     draft(M, lm, p, sys) {
       const t = buildTorso(sys, M, lm, torsoOpts(lm, p, { ext: p.ext, sideShape: 0.3 }), male);
       const [f, b] = torsoPieces(t, p, { fPair: true });
@@ -324,12 +365,12 @@ export const GARMENTS = [
       return { ...out, formulas: t.F.formulas };
     } },
   { id: 'suit', cat: 'men', zh: '男西装', en: "Men's Suit Jacket", gender: male, fabric: 'wool', desc: '平驳头两粒扣、后中破缝收腰、合体弯袖',
-    params: [...LEN('衣长（腰下）', 30, 15, 45), ...FIT(16, 12, 10), ...FRONT(2), ...LAPEL(6), ...SLEEVE('elbow', lm => Math.round(lm.H * 0.36), 28, 2.8), ...SHOULDER(1.2, 1.2), ...ARM(1.5)],
+    params: [...LEN('衣长（腰下）', 30, 15, 45), ...FIT(16, 12, 10), ...FRONT(2), ...LAPEL(6), ...SLEEVE('elbow', lm => Math.round((lm.SL ?? lm.H * 0.316) + 4), 28, 3.5), ...SHOULDER(1.2, 1.2), ...ARM(1.5)],
     draft(M, lm, p, sys) { return lapelGarment(sys, M, lm, { ...p, backCB: true }, male); } },
   { id: 'trousers', cat: 'men', zh: '男西裤', en: "Men's Trousers", gender: male, fabric: 'wool', desc: '直筒西裤：前片一褶省、后片一省',
     params: [...PANTS({ length: lm => Math.round(lm.yWaist - lm.yAnkle - 0.5), knee: 46, hem: 42, hip: 8 })], draft(M, lm, p, sys) { const r = pantsPieces(sys, M, lm, p); return { ...assemble(r.pieces, r.seams), formulas: r.formulas }; } },
   { id: 'hoodie', cat: 'men', zh: '连帽卫衣', en: 'Hoodie', gender: male, fabric: 'fleece', desc: '落肩宽松版、两片帽、袋鼠兜',
-    params: [...LEN('衣长（腰下）', 20, 5, 40), ...FIT(26, 26, 20), ...SLEEVE('long', lm => Math.round(lm.H * 0.33), 24, 0.4), ...grp('帽子', [L('帽高', 'hoodH', 34, 28, 42), L('帽深', 'hoodD', 26, 20, 32)]), ...NECK(1, 1)],
+    params: [...LEN('衣长（腰下）', 20, 5, 40), ...FIT(26, 26, 20), ...SLEEVE('long', lm => Math.round((lm.SL ?? lm.H * 0.316) + 1), 24, 0.4), ...grp('帽子', [L('帽高', 'hoodH', 34, 28, 42), L('帽深', 'hoodD', 26, 20, 32)]), ...NECK(1, 1)],
     draft(M, lm, p, sys) {
       const t = buildTorso(sys, M, lm, torsoOpts(lm, p, { shoulderAdd: 4, dropShoulder: true, armholeDrop: 3.5, sideShape: 0 }), male);
       const hood = draftHood(t.frontNeck, t.backNeck, { height: p.hoodH, depth: p.hoodD });
@@ -408,6 +449,7 @@ export function draftGarment(id, M, lm, params, sys = 'bunka') {
   const g = getGarment(id);
   const p = { ...defaultParams(g, lm, sys), ...params };
   const out = g.draft(M, lm, p, sys);
+  matchSeams(out);   // 侧缝、公主线前后等长（下摆端修正）
   autoLayout(out.pieces, lm);
   out.trims = out.trims || [];
   out.formulas = out.formulas || [];

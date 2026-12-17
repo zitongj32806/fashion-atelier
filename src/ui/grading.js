@@ -3,22 +3,29 @@
 // 每个点按它在自动制版纸样上对应的位置取推档量，所以你手改过的线条形状会保留下来。
 import { state, projectJSON } from '../core/store.js';
 import { createBody } from '../body/bodyModel.js';
-import { SIZES, getSize } from '../body/sizes.js';
+import { getSize, sizesFor, systemOfSize, completeM } from '../body/sizes.js';
 import { draftGarment } from '../patterns/blocks.js';
 import { clonePieces, expandSeams, edgeLength } from '../patterns/piece.js';
 import { getFabric } from '../render/fabrics.js';
 import { getGarment } from '../patterns/blocks.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const KEYS = ['H', 'B', 'W', 'Hp', 'S', 'N', 'A'];
+const KEYS = ['H', 'B', 'W', 'Hp', 'S', 'N', 'A', 'BL', 'WL', 'CR', 'SL', 'BD', 'BS', 'WH', 'bw', 'ch', 'sh', 'ns', 'dart', 'ad', 'vs'];
 
-/** 号型列表：国标表里的档位，两头各再推一档 */
+/** 号型列表：当前号型所在的那张尺码表（国标 / 文化式 JIS / 美国 / 英国），两头各再推一档 */
 export function sizeRange(gender) {
-  const t = SIZES[gender];
-  const step = Object.fromEntries(KEYS.map(k => [k, +(t[1][k] - t[0][k]).toFixed(2)]));
+  const sys = systemOfSize(gender, state.sizeId) || state.system;
+  const t = sizesFor(gender, sys).map(s => completeM(s, gender));
+  const step = Object.fromEntries(KEYS.filter(k => t[0][k] != null && t[1][k] != null).map(k => [k, +(t[1][k] - t[0][k]).toFixed(2)]));
+  const nextId = (s, k) => {
+    if (/^\d+\/\d+A$/.test(s.id)) return null;               // 国标：按身高/胸围重新命名
+    const m = s.id.match(/^(\D*)(\d+)(\D*)$/); if (!m) return s.id + (k > 0 ? '+' : '−');
+    const d = (+t[1].id.match(/\d+/)[0]) - (+t[0].id.match(/\d+/)[0]);
+    return m[1] + (+m[2] + d * k) + m[3];
+  };
   const mk = (base, k) => {
-    const o = { id: '' }; for (const key of KEYS) o[key] = +(base[key] + step[key] * k).toFixed(1);
-    o.id = `${Math.round(o.H)}/${Math.round(o.B)}A`; o.ext = true; return o;
+    const o = { ...base }; for (const key of Object.keys(step)) o[key] = +(base[key] + step[key] * k).toFixed(2);
+    o.id = nextId(base, k) || `${Math.round(o.H)}/${Math.round(o.B)}A`; o.label = o.id; o.ext = true; return o;
   };
   return [mk(t[0], -1), ...t.map(s => ({ ...s })), mk(t[t.length - 1], 1)];
 }

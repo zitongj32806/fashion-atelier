@@ -1,3 +1,4 @@
+import { completeM } from '../body/sizes.js';
 // 四套制版体系：文化式原型（第 8 代）/ Armstrong / Aldrich / 中国比例裁剪法
 // 每套体系只给出“数值”（领宽、袖窿深、背宽、肩斜、胸省角度、腰省分配…），
 // 几何构造统一在 build.js 里完成，这样同一个服型可以切换体系对比。
@@ -19,16 +20,12 @@ export const BLOCK_EASE = {
 const r1 = v => Math.round(v * 10) / 10;
 const deg = Math.PI / 180;
 
-/** 由人台地标补全制版需要的长度尺寸（也可在「人台」面板手动覆盖） */
-export function measures(M, lm) {
-  return {
-    ...M,
-    BL: M.BL ?? r1(lm.yNeck + 1.2 - lm.yWaist), // 背长
-    WL: M.WL ?? r1(lm.yWaist - lm.yHip),        // 腰长
-    CR: M.CR ?? r1(lm.yWaist - lm.yCrotch),     // 股上（立裆）
-    BD: M.BD ?? r1(lm.yNeck - lm.yBust),        // 胸高（颈侧点至 BP）
-    BS: M.BS ?? r1(lm.bpX * 2),                 // 乳间距
-  };
+/** 制版用的全部尺寸：直接取尺码表（背长、腰长、股上、胸高、乳间距…）；旧存档缺的量按国标比例补 */
+export function measures(M, lm, gender) {
+  const g = gender || (M.B >= 86 && M.H >= 165 && M.S > 42 ? 'male' : 'female');
+  const o = completeM(M, g);
+  o.AD = o.AD ?? r1(o.BL / 2 + 0.5);   // 净体袖窿深（后颈点→腋下水平），Aldrich 尺码表的比例
+  return o;
 }
 
 /**
@@ -38,14 +35,17 @@ export function measures(M, lm) {
  *   waist: [{side:'f'|'b', share, at(fW,bW,bp)→x, apex(yBL,bp)→y}] , sideShare, cbShare, formulas }
  */
 export function torsoFrame(sysId, Mraw, lm, gender = 'female') {
-  const M = measures(Mraw, lm), B = M.B, N = M.N, S = M.S;
+  const M = measures(Mraw, lm, gender), B = M.B, N = M.N, S = M.S;
   const fem = gender !== 'male';
   const F = { sys: sysId, M, formulas: [] };
   const fx = (zh, expr, v) => F.formulas.push([zh, expr, r1(v)]);
   const sys = fem ? sysId : (sysId === 'gb' ? 'gb' : 'aldrichM');
   F.menFallback = !fem && (sysId === 'bunka' || sysId === 'armstrong');
   F.yCBN = lm.yWaist + M.BL;
-  fx('背长', '人台测量（颈椎点—腰围线）', M.BL);
+  // 前长（颈侧点经 BP 到腰）：胸高 + BP 到腰的体表长度；肩省 / 腰省类原型的前片颈侧点比后片高出「前长 − 后长」
+  const frontLen = M.BD + (lm.yBust - lm.yWaist) * 1.08;
+  const lift = bnr => Math.max(0.5, Math.min(3.5, frontLen - (M.BL + bnr)));
+  fx('背长', '尺码表（后颈点—腰围线）', M.BL);
 
   if (sys === 'bunka') {
     const nk = B / 24 + 3.4; // ◎
@@ -76,13 +76,15 @@ export function torsoFrame(sysId, Mraw, lm, gender = 'female') {
     fx('肩斜', '前 22° / 后 18°', 22);
     fx('腰省分配', 'a 14% · b 15% · c 11% · d 35% · e 18% · f 7%', 100);
   } else if (sys === 'armstrong') {
-    F.armD = 0.11 * M.H + 2.8; F.bnw = N / 6 + 1.3; F.bnr = 1.6;
-    F.bkw = S * 0.42 + 0.6; F.chw = S * 0.40 + 0.3;
+    // Armstrong 在人台上量：侧缝长从袖窿板下 1″ 量到腰；背宽 / 胸宽在袖窿中部量
+    F.armD = M.AD + 2.5; F.sideLen = M.BL - F.armD; F.bnw = N / 6 + 1.3; F.bnr = 1.6;
+    F.bkw = B * 0.391 / 2 + 0.6; F.chw = B * 0.368 / 2 + 0.3;
     F.fnw = F.bnw - 0.3; F.fnd = N / 5 + 0.6;
     F.bSlope = 19; F.fSlope = 23;
-    F.bSPx = S / 2 + 0.6; F.fSPx = S / 2 - 1.2;
-    F.theta = Math.max(12, Math.min(24, 13 + (B - M.W) * 0.35));
-    F.fTopAbove = 0.26 * F.theta - 0.4 + F.bnr;
+    F.fSPx = S / 2 - 1.2;   // 前肩点（合上肩省时）；后肩 = 前肩 + 后肩省
+    F.dartIntake = 6.4 * (B - M.W) / 19;                         // 肩省量：US 8 约 2½″，按胸腰差缩放
+    F.theta = 2 * Math.asin(Math.min(0.45, F.dartIntake / 2 / M.BD)) / deg;
+    F.fTopAbove = F.bnr + lift(F.bnr);
     F.bsDart = { w: 1.25, len: 7.6 };
     F.bp = { x: M.BS / 2, dy: null, fromSNP: M.BD };
     F.natural = 'shoulder';
@@ -92,25 +94,28 @@ export function torsoFrame(sysId, Mraw, lm, gender = 'female') {
       { side: 'b', share: 0.38, at: (fW, bW) => bW * 0.48, apex: y => y + 1.5, name: 'WD' },
     ];
     F.sideShare = 0.30; F.cbShare = 0;
-    fx('侧缝长 / 袖窿深', '0.11·身高 + 2.8', F.armD); fx('后领宽', 'N/6 + 1.3', F.bnw); fx('后领深', '1.6（5/8″）', F.bnr);
-    fx('背宽（半）', 'Across back ≈ 0.42·肩宽 + 0.6', F.bkw); fx('胸宽（半）', 'Across chest ≈ 0.40·肩宽 + 0.3', F.chw);
+    fx('袖窿深', '人台袖窿深 + 1″（腋下降 2.5）', F.armD); fx('侧缝长 Side length', '背长 − 袖窿深', F.sideLen);
+    fx('后领宽', 'N/6 + 1.3', F.bnw); fx('后领深', '1.6（5/8″）', F.bnr);
+    fx('背宽（半）Across back', '人台背宽/2 + ¼″', F.bkw); fx('胸宽（半）Across chest', '人台胸宽/2 + ⅛″', F.chw);
     fx('前领宽', '后领宽 − 0.3', F.fnw); fx('前领深', 'N/5 + 0.6', F.fnd);
-    fx('胸高 Bust depth', '人台：颈侧点 → BP', M.BD); fx('乳间距/2 Bust span', '人台', M.BS / 2);
-    fx('肩省角度（°）', '13 + 0.35·(B − W)', F.theta); fx('后肩省', '1.25（1/2″）', 1.25);
+    fx('胸高 Bust depth', '尺码表：颈侧点 → BP', M.BD); fx('乳间距/2 Bust span', '尺码表', M.BS / 2);
+    fx('肩省量 Dart intake', '2½″ × (B − W)/19', F.dartIntake); fx('肩省角度（°）', '2·asin(省量/2 ÷ 胸高)', F.theta); fx('后肩省', '1.25（1/2″）', 1.25);
+    fx('前长 Full length', '胸高 + BP→腰', frontLen); fx('前颈侧点高出后片', '前长 − (背长 + 后领深)', F.fTopAbove - F.bnr);
     fx('肩斜', '前 23° / 后 19°', 23);
   } else if (sys === 'aldrich') {
-    const k = (B - 88) / 4, neck = N + 3;
-    F.armD = 21 + 0.4 * k + 0.5; F.bnw = neck / 5 - 0.2; F.bnr = 2;
-    F.bkw = (34.4 + 1.2 * k) / 2 + 0.5; F.chw = (32.4 + 1.2 * k) / 2;
+    // 尺码表里有的量直接用（UK 8–16），自定义尺寸按尺码表档差推
+    const k = (B - 88) / 4, neck = M.ns ?? N + 3;
+    F.armD = (M.ad ?? 21 + 0.5 * k) + 0.5; F.bnw = neck / 5 - 0.2; F.bnr = 2;
+    F.bkw = (M.bw ?? 34.4 + k) / 2 + 0.5; F.chw = (M.ch ?? 32.4 + 1.2 * k) / 2;
     F.fnw = neck / 5 - 0.7; F.fnd = neck / 5;
     F.bSlope = 18; F.fSlope = 24;
-    const sh = 12.25 + 0.125 * k;
-    F.bShoulder = sh + 1; F.fShoulder = sh;
-    const dartW = 7 + 0.6 * k;
+    const sh = M.sh ?? 12.25 + 0.25 * k;
+    F.fShoulder = sh; F.backEase = 1;   // 后肩比前肩长 1 cm（吃势）
+    const dartW = M.dart ?? 7 + 0.6 * k;
     F.dartW = dartW;
     F.bp = { x: B * 0.105, dy: -2.5 };
     F.theta = null; // 由肩省宽度换算
-    F.fTopAbove = F.bnr + 4;
+    F.fTopAbove = F.bnr + lift(F.bnr);
     F.natural = 'shoulder';
     F.bsDart = null;
     F.split = h => ({ bW: h / 2 - 0.5, fW: h / 2 + 0.5 });
@@ -123,10 +128,13 @@ export function torsoFrame(sysId, Mraw, lm, gender = 'female') {
     fx('背宽（半）', '½ back width + 0.5', F.bkw); fx('胸宽（半）', '½ chest', F.chw);
     fx('前领宽', '领围/5 − 0.7', F.fnw); fx('前领深', '领围/5', F.fnd);
     fx('肩长', '尺码表 shoulder', sh); fx('肩省宽', '尺码表 dart', dartW); fx('BP 位置', '胸围线下 2.5', 2.5);
+    fx('前颈侧点高出后片', '前长 − (背长 + 后领深)', F.fTopAbove - F.bnr);
   } else if (sys === 'gb') {
+    // 张文斌《服装结构设计》比例法：公式里的 B 是成品胸围（净胸围 + 10）
+    const Bp = B + 10;
     F.bnw = N / 5 + 0.3; F.bnr = F.bnw / 3;
-    F.armD = 0.15 * B + 8.5 - F.bnr; // 自上平线量
-    F.bkw = 0.15 * B + 4.5; F.chw = 0.15 * B + 3.5;
+    F.armD = 0.15 * Bp + 8.5 - F.bnr; // 自上平线量
+    F.bkw = 0.15 * Bp + 4; F.chw = 0.15 * Bp + 3;
     F.fnw = F.bnw - 0.3; F.fnd = N / 5 + 0.8;
     F.bSlope = Math.atan(5 / 15) / deg; F.fSlope = Math.atan(6 / 15) / deg;
     F.bSPx = S / 2; F.fSPx = S / 2 - 0.7;
@@ -143,8 +151,9 @@ export function torsoFrame(sysId, Mraw, lm, gender = 'female') {
       { side: 'b', share: 0.3, at: (fW, bW) => bW * 0.46, apex: y => y + 1, name: 'WD' },
     ];
     F.sideShare = 0.4; F.cbShare = 0;
-    fx('袖窿深', '1.5B/10 + 8.5（自上平线）', F.armD + F.bnr); fx('后领宽', 'N/5 + 0.3', F.bnw); fx('后领深', '后领宽/3', F.bnr);
-    fx('背宽', '1.5B/10 + 4.5', F.bkw); fx('胸宽', '1.5B/10 + 3.5', F.chw);
+    fx('成品胸围 B′', '净胸围 + 10', Bp);
+    fx('袖窿深', '1.5B′/10 + 8.5（自上平线）', F.armD + F.bnr); fx('后领宽', 'N/5 + 0.3', F.bnw); fx('后领深', '后领宽/3', F.bnr);
+    fx('背宽', '1.5B′/10 + 4', F.bkw); fx('胸宽', '1.5B′/10 + 3', F.chw);
     fx('前领宽', '后领宽 − 0.3', F.fnw); fx('前领深', 'N/5 + 0.8', F.fnd);
     fx('肩斜', '后 15:5 · 前 15:6', 0);
     fx('前后肩宽', '后 S/2 · 前 S/2 − 0.7', S / 2);
@@ -182,7 +191,7 @@ export function sleeveCap(sysId, ctx) {
 
 /** 半身裙数值 */
 export function skirtFrame(sysId, Mraw, lm) {
-  const M = measures(Mraw, lm);
+  const M = measures(Mraw, lm, 'female');
   const fl = [];
   const fx = (zh, expr, v) => fl.push([zh, expr, r1(v)]);
   let o;
