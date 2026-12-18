@@ -19,7 +19,7 @@ export function formHardware(THREE, body, fm, tapes = null) {
 
   // ---- 标记带：贴着人台的扁平黑色斜纹带 ----
   if (tapes) {
-    const tapeMat = new THREE.MeshStandardMaterial({ color: '#1d1b1c', roughness: 0.72, side: THREE.DoubleSide });   // 带子离人台 0.06 cm，不用强制前置——贴身的衣服能把它盖住
+    const tapeMat = new THREE.MeshStandardMaterial({ color: '#b98a8e', roughness: 0.7, side: THREE.DoubleSide });   // 带子离人台 0.06 cm，不用强制前置——贴身的衣服能把它盖住
     for (const t of tapes) {
       const r = tapeRibbon(t, 0.62), geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(r.positions, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(r.normals, 3)); geo.setIndex(new THREE.BufferAttribute(r.indices, 1));
@@ -91,10 +91,10 @@ function brushedTexture(THREE) {
   _brushed = new THREE.CanvasTexture(c); _brushed.colorSpace = THREE.SRGBColorSpace; return _brushed;
 }
 
-/** 人台包布材质：米白亚麻 */
+/** 人台包布材质：奶白带一点浅粉的亚麻（清新） */
 export function linenMaterial(THREE, tex) {
   return new THREE.MeshPhysicalMaterial({
-    color: '#e8dfcb', normalMap: tex ? tex.normalMap : null, normalScale: new THREE.Vector2(0.32, 0.32),
-    roughness: 0.9, sheen: 0.5, sheenRoughness: 0.55, sheenColor: new THREE.Color('#fff4e2'), side: THREE.DoubleSide,
+    color: '#f5e7e3', normalMap: tex ? tex.normalMap : null, normalScale: new THREE.Vector2(0.32, 0.32),
+    roughness: 0.9, sheen: 0.5, sheenRoughness: 0.55, sheenColor: new THREE.Color('#fff3f1'), side: THREE.DoubleSide,
   });
 }

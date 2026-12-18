@@ -34,12 +34,14 @@ export function makeFormSDF(body, withHead = false, withArms = true, withLegs = 
   const zShift = y => y <= yN0 ? 0 : y < yN0 + ramp ? tilt * (y - yN0) ** 2 / (2 * ramp) : tilt * (y - yN0 - ramp / 2);
   const sB = torsoAt(lm.yBust), kB = Math.sqrt(M.B / 84);
   // 两个胸峰（中间平滑填满，像真人台的“胸桥”）
-  const bust = fem ? [1, -1].map(sd => ({ x: sd * lm.bpX * 0.96, y: lm.yBust + 1.4, z: sB.rzF * 0.42, rx: 6.4 * kB, ry: 7.4 * kB, rz: sB.rzF * 0.58 + 2.4 * kB })) : [];
+  // 年轻的胸型：胸峰位置高一点、圆而小巧（不往下坠）
+  const bust = fem ? [1, -1].map(sd => ({ x: sd * lm.bpX * 0.95, y: lm.yBust - 0.2, z: sB.rzF * 0.44, rx: 5.9 * kB, ry: 6.2 * kB, rz: sB.rzF * 0.56 + 2.6 * kB })) : [];
   // 肩胛骨：后背上部两块很浅的鼓起
   const yBl = lm.yBust + (lm.ySP - lm.yBust) * 0.42, sBl = torsoAt(yBl);
   const blades = [1, -1].map(sd => ({ x: sd * sBl.rx * 0.42, y: yBl, z: -sBl.rzB + 2.6, rx: 6.2, ry: 8.5, rz: 3.0 }));
   // 臀部：后腰下方的圆润鼓起
-  const sSeat = torsoAt(lm.yHip + 3), seat = fem ? [{ x: 0, y: lm.yHip + 2.5, z: -sSeat.rzB + 3.0, rx: sSeat.rx * 0.8, ry: 10.5, rz: 4.4 }] : [];
+  // 臀部：位置高、圆翘（年轻体型）
+  const sSeat = torsoAt(lm.yHip + 4), seat = fem ? [{ x: 0, y: lm.yHip + 3.6, z: -sSeat.rzB + 3.2, rx: sSeat.rx * 0.76, ry: 9.6, rz: 4.8 }] : [];
   function sdTorso(x, y, z) {
     const yc = Math.min(y1, Math.max(y0, y));
     const s = torsoAt(yc);
@@ -75,7 +77,7 @@ export function makeFormSDF(body, withHead = false, withArms = true, withLegs = 
   // 臀下体块：从臀围线往下略收，到大腿根平切，底边倒圆（Wolf 人台的下摆）
   function sdLower(x, y, z) {
     const t = Math.min(1, Math.max(0, (FG.yHipL - y) / (FG.yHipL - FG.yBot)));
-    const k = 1 - 0.07 * t * t;
+    const k = 1 - 0.09 * t * t;
     const rx = sHip.rx * k, rz = (z >= 0 ? sHip.rzF * 0.98 : sHip.rzB * (1 - 0.06 * t)) * k;
     const u = x / rx, v = z / rz, dd = Math.sqrt(u * u + v * v), rho = Math.sqrt(x * x + z * z);
     const radial = dd < 1e-6 ? -Math.min(rx, rz) : rho * (1 - 1 / dd);
@@ -93,8 +95,9 @@ export function makeFormSDF(body, withHead = false, withArms = true, withLegs = 
   }
   // 没装手臂时：圆润的肩头（像高级立裁人台，不切平、不装臂板），肩头刚过肩点，往下顺到腋下
   // 做法：一根上粗下细的圆柱（肩头 → 腋下），肩头圆、下面顺着收进躯干侧面，没有吊在外面的“球”
-  const sArm = torsoAt(lm.yArmpit - 2);
-  const capA = { x: M.S / 2 - 4.3, y: lm.ySP - 2.6, z: -0.8, r: 4.5 }, capB = { x: sArm.rx - 3.0, y: lm.yArmpit - 2.5, z: -0.6, r: 3.2 };
+  const sArm = torsoAt(lm.yArmpit + 0.5);
+  // 肩头小巧、圆润、略往下溜（年轻女性的肩型）
+  const capA = { x: M.S / 2 - 4.0, y: lm.ySP - 2.9, z: -0.8, r: 4.0 }, capB = { x: sArm.rx - 3.0, y: lm.yArmpit + 0.5, z: -0.6, r: 2.9 };
   function sdCap(x, y, z) {
     const ax = Math.abs(x), bx = capB.x - capA.x, by = capB.y - capA.y, bz = capB.z - capA.z, L2 = bx * bx + by * by + bz * bz;
     let t = ((ax - capA.x) * bx + (y - capA.y) * by + (z - capA.z) * bz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;

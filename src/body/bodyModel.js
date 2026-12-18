@@ -23,23 +23,25 @@ export function createBody(M0, gender = 'female') {
   const yArmpit = yC7 - M.BL * (fem ? 0.47 : 0.48);  // 腋窝水平：比 BP 高约 3 cm
   const yHip = yWaist - M.WL, yCrotch = yWaist - M.CR;
   const yC = yCrotch + 1.5;               // 躯干截面最下一档（裆底）
-  const yNeckTop = ySNP + 0.04 * H;       // 颈部
+  const yNeckTop = ySNP + (fem ? 0.052 : 0.04) * H;   // 颈部（女装人台颈子修长一点）
   // ---- 躯干截面关键帧 (高度, 围度或直接半径, 前/后深度比) ----
   const mid = (a, b, t) => a + (b - a) * t;
   const keys = fem ? [
     [yC, { c: M.Hp * 0.50, kF: .80, kB: .90 }],
-    [yC + 0.016 * H, { c: M.Hp * 0.86, kF: .72, kB: .86 }],
-    [yHip, { c: M.Hp * 0.932, kF: .70, kB: .84 }],   // 臀部后面的鼓起由人台上的臀部体块补上，围度按臀围校准
-    [mid(yHip, yWaist, 0.52), { c: (M.Hp + M.W) / 2 + 1, kF: .70, kB: .76 }],
-    [yWaist, { c: M.W, kF: .72, kB: .68 }],
-    [mid(yWaist, yBust, 0.47), { c: M.W + (M.B - M.W) * 0.42, kF: .74, kB: .66 }],
+    [yC + 0.016 * H, { c: M.Hp * 0.86, kF: .74, kB: .88 }],
+    // 年轻纤细的体型：围度不变，截面更圆（正面看腰、胯更窄），臀部后面更翘
+    [yHip, { c: M.Hp * 0.955, kF: .72, kB: .88 }],   // 臀部后面的鼓起由人台上的臀部体块补上，围度按臀围校准
+    [mid(yHip, yWaist, 0.52), { c: (M.Hp + M.W) / 2 + 0.6, kF: .74, kB: .80 }],
+    [yWaist, { c: M.W, kF: .78, kB: .74 }],
+    [mid(yWaist, yBust, 0.47), { c: M.W + (M.B - M.W) * 0.40, kF: .77, kB: .69 }],
     [yBust, { c: M.B * 0.83, kF: .80, kB: .62 }],   // 胸部的鼓起由人台上两个胸峰体块补上（formMesh），围度按胸围校准
-    [mid(yBust, ySP, 0.3), { c: M.B * 0.95, kF: .74, kB: .62 }],
-    [mid(yBust, ySP, 0.62), { c: M.B * 0.93, kF: .60, kB: .58 }],
-    [ySP - 0.3, { rx: M.S / 2 - 2.2, rzF: 6.5, rzB: 7.5 }],
-    [mid(ySP, ySNP, 0.55), { rx: 9.0, rzF: 6.0, rzB: 6.5 }],
+    [mid(yBust, ySP, 0.3), { c: M.B * 0.87, kF: .74, kB: .62 }],
+    [mid(yBust, ySP, 0.62), { c: M.B * 0.91, kF: .60, kB: .58 }],
+    [ySP - 0.3, { rx: M.S / 2 - 2.7, rzF: 6.0, rzB: 7.0 }],
+    [mid(ySP, ySNP, 0.55), { rx: 8.4, rzF: 5.6, rzB: 6.1 }],
     [ySNP, { c: M.N, kF: .92, kB: .92 }],
-    [yNeckTop, { c: M.N * 0.93, kF: .92, kB: .92 }],
+    [mid(ySNP, yNeckTop, 0.45), { c: M.N * 0.9, kF: .94, kB: .94 }],
+    [yNeckTop, { c: M.N * 0.87, kF: .94, kB: .94 }],
   ] : [
     [yC, { c: M.Hp * 0.50, kF: .80, kB: .86 }],
     [yC + 0.016 * H, { c: M.Hp * 0.88, kF: .74, kB: .82 }],

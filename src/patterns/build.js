@@ -111,6 +111,52 @@ export function sideFromWaist(SW, hip, SH, n = 24) {
   return out;
 }
 
+/** 二次贝塞尔取点（不含两端） */
+const quadPts = (a, c, b, m) => { const r = []; for (let k = 1; k < m; k++) { const t = k / m, v = 1 - t; r.push({ x: v * v * a.x + 2 * v * t * c.x + t * t * b.x, y: v * v * a.y + 2 * v * t * c.y + t * t * b.y }); } return r; };
+/** 三次贝塞尔取点（不含两端） */
+const cubPts = (a, b, c, d, m) => { const r = []; for (let k = 1; k < m; k++) { const t = k / m, v = 1 - t; r.push({ x: v * v * v * a.x + 3 * v * v * t * b.x + 3 * v * t * t * c.x + t * t * t * d.x, y: v * v * v * a.y + 3 * v * v * t * b.y + 3 * v * t * t * c.y + t * t * t * d.y }); } return r; };
+/** 密集折线上把第 i 个拐点倒圆：前后各 r 长的范围换成以拐点为控制点的二次曲线（切线连续） */
+function roundCorner(poly, i, r) {
+  if (r < 0.2 || i <= 0 || i >= poly.length - 1) return poly;
+  const walk = (dir) => { let j = i, acc = 0; while (j + dir > 0 && j + dir < poly.length - 1 && acc + d2(poly[j], poly[j + dir]) < r) { acc += d2(poly[j], poly[j + dir]); j += dir; } const rest = r - acc, q = poly[j + dir] || poly[j], L = d2(poly[j], q) || 1; return { j, p: lerpP(poly[j], q, Math.min(1, rest / L)) }; };
+  const A = walk(-1), B = walk(1), c = poly[i];
+  return [...poly.slice(0, A.j), A.p, ...quadPts(A.p, c, B.p, 10), B.p, ...poly.slice(B.j + 1)];   // A.p 在 poly[A.j-1]、poly[A.j] 之间，B.p 在 poly[B.j]、poly[B.j+1] 之间
+}
+/**
+ * 裤子侧缝 / 下裆缝（照书上画法，右半边 x 向外为正）：
+ *  侧缝：腰→臀一段弧线，到臀围点；臀围点→横裆线几乎竖直（后片略收）；横裆→中裆顺直、中间略内凹；中裆→脚口直线；
+ *        拐点全部画顺。臀围以下任何一处都不超出「臀围点→横裆点→中裆点」的折线，不会鼓包。
+ *  下裆缝：裆点→中裆点内凹弧线（前片约 0.5，后片约 1），中裆→脚口直线，中裆处画顺。
+ * guide：从上到下的导线点 [{x,y,name?,sag?}]，sag 是这一段弧线向里（朝挺缝线）凹进的量；inward 为向里的 x 方向（±1）
+ * 返回去掉第一个点和最后一个点的密集点列（导线点保留名字）
+ */
+function pantsSeam(guide, inward, rounds) {
+  let poly = [{ ...guide[0] }];
+  const corner = [];
+  for (let s = 0; s < guide.length - 1; s++) {
+    const a = guide[s], b = guide[s + 1], L = d2(a, b), m = Math.max(6, Math.ceil(L / 0.8));
+    if (a.ctl) { poly.push(...cubPts(a, a.ctl[0], a.ctl[1], b, m)); }
+    else if (b.sag) {
+      // 二次曲线控制点：中点沿法线向里 2×sag（弧线最深处正好凹进 sag）
+      const n = unit({ x: -(b.y - a.y), y: b.x - a.x }), sgn = Math.sign(n.x * inward) || 1, mid = lerpP(a, b, 0.5);
+      poly.push(...quadPts(a, { x: mid.x + n.x * sgn * 2 * b.sag, y: mid.y + n.y * sgn * 2 * b.sag }, b, m));
+    } else for (let k = 1; k < m; k++) poly.push(lerpP(a, b, k / m));
+    corner.push(poly.length); poly.push({ ...b });
+  }
+  // 倒圆（从下往上做，前面的下标不受影响）
+  for (let s = guide.length - 2; s >= 1; s--) {
+    const r = rounds[s] || 0; if (!r) continue;
+    const i = corner[s - 1], name = poly[i].name, y0 = poly[i].y;
+    poly = roundCorner(poly, i, r);
+    if (name) {   // 名字挂到圆顺后同一高度附近的点上
+      let best = 1, bd = 1e9; poly.forEach((q, k) => { if (k > 0 && k < poly.length - 1 && Math.abs(q.y - y0) < bd) { bd = Math.abs(q.y - y0); best = k; } });
+      poly.forEach(q => { if (q.name === name && !q.keep) delete q.name; });
+      poly[best] = { ...poly[best], name };
+    }
+  }
+  return poly.slice(1, -1).map(q => { const o = { x: q.x, y: q.y }; if (q.name) o.name = q.name; return o; });
+}
+
 /**
  * 侧缝从臀弧线接到下摆点（右半边，x 向外）：
  *  - 下摆往外放（A 字）：从下摆点向臀弧线作切线，切点以下是直线——纸样书上的画法，侧缝一条顺线，臀围线不会鼓角；
@@ -605,41 +651,77 @@ export function buildPants(sys, M0, lm, o, back = false) {
   const ce = back ? PF.bExt + (o.bCrotchAdj || 0) : PF.fExt + (o.fCrotchAdj || 0);
   const span = hip + ce, xc = -span / 2 + ce;
   const waist = (M.W + (o.waistEase ?? 2) + drop * 1.6) / 4 + (back ? 1 : -1);
-  const dw = (o.yoke && back) ? 0 : back ? 2.5 : 1.6;
   // 膝围、脚口围是整条裤腿的围度：前片 = 围度/2 − 2，后片 = 围度/2 + 2，以挺缝线为中心各占一半
-  // （以前误把围度的一半当成了每片的半宽，膝围、脚口都放大了一倍，裤腿两侧多出一大块布）
   const knee = (o.knee ?? 42) / 4 + (back ? 1 : -1), hem = (o.hem ?? 40) / 4 + (back ? 1 : -1);
   const short = yHem > yK - 2;
   const pts = [];
   if (!back) {
+    // 前腰：前中撇进 0.8，侧缝劈进约 1.5–2 cm（书上的量），其余臀腰差进前省；省量大于 3 cm 分成两个省（牛仔裤只有一个）
     const cfw = { x: xc + 0.8, y: yWt };
+    const E = Math.max(0, xc + hip - cfw.x - waist);
+    let n = 0, each = 0;
+    if (o.frontDart !== 0) {
+      const side0 = Math.min(2, Math.max(Math.min(E, 1), E * 0.32)), D = E - side0;
+      n = D > 3.2 && !o.yoke ? 2 : D > 0.3 ? 1 : 0;
+      each = n ? Math.min(o.yoke ? 2.5 : 3, D / n) : 0;
+    }
+    const swx = cfw.x + waist + each * n;
     pts.push(P('CFW', cfw.x, cfw.y));
-    if (dw) pts.push(P('WDi', -dw / 2, yWt), P('WDa', 0, yWt - 8), P('WDo', dw / 2, yWt));
-    const swx = cfw.x + waist + dw;
+    if (n) pts.push(P('WDi', -each / 2, yWt), P('WDa', 0, yWt - (n === 2 ? 9 : 8)), P('WDo', each / 2, yWt));
+    if (n === 2) { const c = each / 2 + (swx - each / 2) * 0.5; pts.push(P('WDi2', c - each / 2, yWt + 0.1), P('WDa2', c, yWt - 7), P('WDo2', c + each / 2, yWt + 0.2)); }
     pts.push(P('SW', swx, yWt + 0.5));
   } else {
+    // 后腰：侧缝劈进约 1–2 cm，其余臀腰差进后省（一个省最多 3 cm，再多分成两个）；有育克的不做省
     const br = PF.backRaise + (o.backRaiseAdj || 0);
     const cbw = { x: xc + span * PF.cbSlant * 0.25 + 1.5, y: yWt + br };
+    const E = Math.max(0, xc + hip - cbw.x - waist);
+    let n = 0, each = 0;
+    if (!o.yoke) {
+      const side0 = Math.min(2, Math.max(Math.min(E, 1), E * 0.3)), D = Math.max(Math.min(2, E - 0.5), E - side0);
+      n = D > 3.2 ? 2 : 1; each = Math.min(3, D / n);
+    }
+    const swx = cbw.x + waist + each * n, swy = yWt + 0.5;
+    const wy = x => cbw.y + (swy - cbw.y) * (x - cbw.x) / (swx - cbw.x);   // 后腰斜线上的高度
     pts.push(P('CBW', cbw.x, cbw.y));
-    const dx = cbw.x + waist * 0.5;
-    if (dw) pts.push(P('WDi', dx - dw / 2, yWt + br * 0.62), P('WDa', dx, yWt - 11), P('WDo', dx + dw / 2, yWt + br * 0.5));
-    const swx = cbw.x + waist + dw;
-    pts.push(P('SW', swx, yWt + 0.5));
+    if (n === 1) { const dx = cbw.x + waist * 0.5; pts.push(P('WDi', dx - each / 2, wy(dx - each / 2) + 0.12), P('WDa', dx, yWt - 11), P('WDo', dx + each / 2, wy(dx + each / 2))); }
+    if (n === 2) {
+      const d1 = cbw.x + waist * 0.38, d2 = cbw.x + waist * 0.72 + each;
+      pts.push(P('WDi', d1 - each / 2, wy(d1 - each / 2) + 0.12), P('WDa', d1, yWt - 11), P('WDo', d1 + each / 2, wy(d1 + each / 2)));
+      pts.push(P('WDi2', d2 - each / 2, wy(d2 - each / 2) + 0.1), P('WDa2', d2, yWt - 9.5), P('WDo2', d2 + each / 2, wy(d2 + each / 2)));
+    }
+    pts.push(P('SW', swx, swy));
   }
-  // 侧缝：从侧腰点一条顺线过臀围点、膝围点到脚口（单调插值，两点之间不鼓不凹）
-  const sw = pts[pts.length - 1];
+  // 侧缝（书上画法）：腰→臀弧线；臀→横裆竖直（后片收 0.3）；横裆→中裆顺直略凹；中裆→脚口直线；拐点画顺
+  const sw = pts[pts.length - 1], H = { x: xc + hip, y: yH, name: 'SHip' };
+  const waistToHip = (next) => {   // 腰→臀的弧线：在臀围点处与下一段同方向（不起角、不鼓）
+    const L = sw.y - yH, t = unit({ x: next.x - H.x, y: next.y - H.y });
+    sw.ctl = [{ x: sw.x + (H.x - sw.x) * 0.5, y: sw.y - L * 0.3 }, { x: H.x - t.x * L * 0.42, y: H.y - t.y * L * 0.42 }];
+  };
   if (short) {
-    const hx = xc + hip + 1.2;
-    pts.push(...monotoneLine([sw, { x: xc + hip, y: yH }, { x: hx, y: yHem }], ['SHip']));
-    pts.push(P('SHem', hx, yHem), P('IHem', xc - ce + 2.5, yHem + 2));
+    const hemP = { x: xc + hip + 1.2, y: yHem };
+    waistToHip(hemP);
+    pts.push(...pantsSeam([sw, H, hemP], -1, []));
+    delete sw.ctl;
+    pts.push(P('SHem', hemP.x, yHem), P('IHem', xc - ce + 2.5, yHem + 2));
   } else {
-    // 阔腿 / 喇叭（脚口 ≥ 膝围）：侧缝从臀围直接落下去，膝围点不能缩进「臀围点→脚口」连线里（不然膝盖处会凹进去再放出来）
-    const kx = hem >= knee ? Math.max(knee, xc + hip + (hem - xc - hip) * (yH - yK) / (yH - yHem)) : knee;
-    pts.push(...monotoneLine([sw, { x: xc + hip, y: yH }, { x: kx, y: yK }, { x: hem, y: yHem }], ['SHip', 'SK']));
-    pts.push(P('SHem', hem, yHem), P('IHem', -hem, yHem));
-    // 下裆：从裆点一条顺线过膝围点到脚口（单调插值），膝盖处不起角、裆下不起波
-    const inl = monotoneLine([{ x: xc - ce, y: yC - (back ? 1.2 : 0) }, { x: -knee, y: yK }, { x: -hem, y: yHem }], ['IK']).reverse();
-    pts.push(...inl);
+    const B = { x: xc + hip - (back ? 0.3 : 0), y: Math.min(yC, yH - 4) };
+    const wide = hem >= knee - 0.05;
+    // 阔腿 / 喇叭：横裆点直线放到脚口，膝围点落在这条线上（不凹不鼓）
+    // 阔腿 / 喇叭：侧缝从臀围点一条直线放到脚口（脚口比臀宽就微微外斜），膝围点落在这条线上
+    const Hm = { x: wide ? Math.max(hem, H.x) : hem, y: yHem };
+    const K = { x: wide ? H.x + (Hm.x - H.x) * (yH - yK) / (yH - yHem) : knee, y: yK, name: 'SK', sag: wide ? 0 : 0.3 };
+    waistToHip(wide ? Hm : B);
+    const seg = Math.max(2, B.y - yK);
+    pts.push(...pantsSeam(wide ? [sw, H, K, Hm] : [sw, H, B, K, Hm], -1, wide ? [] : [0, 0, Math.min(5, seg * 0.3), Math.min(6, (yK - yHem) * 0.25)]));
+    delete sw.ctl;
+    pts.push(P('SHem', Hm.x, yHem), P('IHem', -hem, yHem));
+    // 下裆缝：裆点→中裆点内凹（前 0.5 / 后 1.0），中裆→脚口直线，中裆处画顺；阔腿直接一条直线到脚口
+    const cp = { x: xc - ce, y: yC - (back ? 1.2 : 0) };
+    const ikx = wide ? Math.min(-knee, cp.x + (-hem - cp.x) * (cp.y - yK) / (cp.y - yHem)) : -knee;
+    const IK = { x: ikx, y: yK, name: 'IK', sag: wide ? 0.2 : back ? 1.0 : 0.5 };
+    const IHm = { x: -hem, y: yHem };
+    const ins = pantsSeam([cp, IK, IHm], +1, [0, Math.min(6, (yK - yHem) * 0.25, (cp.y - yK) * 0.3)]);
+    pts.push(...ins.reverse());
   }
   const cpy = yC - (back ? 1.2 : 0);
   pts.push(P('CP', xc - ce, cpy));

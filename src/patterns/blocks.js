@@ -195,7 +195,7 @@ function pantsPieces(sys, M, lm, p) {
     nudge(b.pts, 'CP', 0, d);
   }
   const short = !f.pts.some(q => q.name === 'IK');
-  const fd = f.pts.some(q => q.name === 'WDa') ? ['WDa'] : [], bd = b.pts.some(q => q.name === 'WDa') ? ['WDa'] : [];
+  const fd = ['WDa', 'WDa2'].filter(n => f.pts.some(q => q.name === n)), bd = ['WDa', 'WDa2'].filter(n => b.pts.some(q => q.name === n));
   const pieces = [makePiece({ id: 'front', zh: '前裤片', en: 'Trouser Front', pts: f.pts, pair: true, darts: fd, zone: { type: 'leg', angle: 0 }, tags: [['hem', 'SHem', 'IHem'], ['waist', 'CFW', 'SW']] })];
   const seams = [S('inseam', ['front', 'CP', 'IHem'], ['back', 'CP', 'IHem']), S('crotch', ['front', 'CP', 'CFW'], ['front', 'CP', 'CFW', 'mirror'], false)];
   if (p.yoke) {
