@@ -606,7 +606,9 @@ export function buildPants(sys, M0, lm, o, back = false) {
   const span = hip + ce, xc = -span / 2 + ce;
   const waist = (M.W + (o.waistEase ?? 2) + drop * 1.6) / 4 + (back ? 1 : -1);
   const dw = (o.yoke && back) ? 0 : back ? 2.5 : 1.6;
-  const knee = (o.knee ?? 44) / 2 + (back ? 1 : -1), hem = (o.hem ?? 40) / 2 + (back ? 1 : -1);
+  // 膝围、脚口围是整条裤腿的围度：前片 = 围度/2 − 2，后片 = 围度/2 + 2，以挺缝线为中心各占一半
+  // （以前误把围度的一半当成了每片的半宽，膝围、脚口都放大了一倍，裤腿两侧多出一大块布）
+  const knee = (o.knee ?? 42) / 4 + (back ? 1 : -1), hem = (o.hem ?? 40) / 4 + (back ? 1 : -1);
   const short = yHem > yK - 2;
   const pts = [];
   if (!back) {
@@ -631,7 +633,9 @@ export function buildPants(sys, M0, lm, o, back = false) {
     pts.push(...monotoneLine([sw, { x: xc + hip, y: yH }, { x: hx, y: yHem }], ['SHip']));
     pts.push(P('SHem', hx, yHem), P('IHem', xc - ce + 2.5, yHem + 2));
   } else {
-    pts.push(...monotoneLine([sw, { x: xc + hip, y: yH }, { x: knee, y: yK }, { x: hem, y: yHem }], ['SHip', 'SK']));
+    // 阔腿 / 喇叭（脚口 ≥ 膝围）：侧缝从臀围直接落下去，膝围点不能缩进「臀围点→脚口」连线里（不然膝盖处会凹进去再放出来）
+    const kx = hem >= knee ? Math.max(knee, xc + hip + (hem - xc - hip) * (yH - yK) / (yH - yHem)) : knee;
+    pts.push(...monotoneLine([sw, { x: xc + hip, y: yH }, { x: kx, y: yK }, { x: hem, y: yHem }], ['SHip', 'SK']));
     pts.push(P('SHem', hem, yHem), P('IHem', -hem, yHem));
     // 下裆：从裆点一条顺线过膝围点到脚口（单调插值），膝盖处不起角、裆下不起波
     const inl = monotoneLine([{ x: xc - ce, y: yC - (back ? 1.2 : 0) }, { x: -knee, y: yK }, { x: -hem, y: yHem }], ['IK']).reverse();

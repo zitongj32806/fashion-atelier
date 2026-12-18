@@ -91,18 +91,26 @@ export function makeFormSDF(body, withHead = false, withArms = true, withLegs = 
     let t = ((ax - A[0]) * bx + (y - A[1]) * by + (z - A[2]) * bz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
     return Math.hypot(ax - A[0] - bx * t, y - A[1] - by * t, z - A[2] - bz * t) - dl.r;
   }
+  // 没装手臂时：圆润的肩头（像高级立裁人台，不切平、不装臂板），肩头刚过肩点，往下顺到腋下
+  // 做法：一根上粗下细的圆柱（肩头 → 腋下），肩头圆、下面顺着收进躯干侧面，没有吊在外面的“球”
+  const sArm = torsoAt(lm.yArmpit - 2);
+  const capA = { x: M.S / 2 - 4.3, y: lm.ySP - 2.6, z: -0.8, r: 4.5 }, capB = { x: sArm.rx - 3.0, y: lm.yArmpit - 2.5, z: -0.6, r: 3.2 };
+  function sdCap(x, y, z) {
+    const ax = Math.abs(x), bx = capB.x - capA.x, by = capB.y - capA.y, bz = capB.z - capA.z, L2 = bx * bx + by * by + bz * bz;
+    let t = ((ax - capA.x) * bx + (y - capA.y) * by + (z - capA.z) * bz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return Math.hypot(ax - capA.x - bx * t, y - capA.y - by * t, z - capA.z - bz * t) - (capA.r + (capB.r - capA.r) * t);
+  }
   return function sdf(x, y, z) {
     let d = sdTorso(x, y, z);
     for (const E of bust) d = smin(d, sdEll(E, x, y, z), 3.4);
     for (const E of blades) d = smin(d, sdEll(E, x, y, z), 3.0);
     for (const E of seat) d = smin(d, sdEll(E, x, y, z), 4.0);
-    d = smin(d, sdDelt(x, y, z), 2.6);
+    d = withArms ? smin(d, sdDelt(x, y, z), 2.6) : smin(d, sdCap(x, y, z), 3.4);
     if (withLegs) {
       d = smin(d, Math.min(sdChain(legs[0], x, y, z), sdChain(legs[1], x, y, z)), 3.2);
       d = Math.max(d, FG.yAnk - y);                       // 裤装人台：腿到脚踝平切
     } else d = smin(d, sdLower(x, y, z), 1.4);
     if (withArms) d = smin(d, Math.min(sdChain(arms[0], x, y, z), sdChain(arms[1], x, y, z)), 2.4);
-    else d = Math.max(d, Math.abs(x) - FG.xCut);           // 肩部平切（装臂板）
     if (withHead) d = smin(d, sdEll(head, x, y, z), 2.2);
     return d;
   };
@@ -210,10 +218,6 @@ export function formPlates(body, sdf, withArms, withLegs) {
   const FG = formGeom(body), lm = body.lm, out = [];
   const nk = sectionEllipse(sdf, (x, z) => [x, body.y1 - 0.15, z], -14, 14, -14, 14);
   if (nk) out.push({ kind: 'neck', c: [nk.cu, body.y1, nk.cv], n: [0, 1, 0], rx: nk.ru, rz: nk.rv });
-  if (!withArms) for (const sd of [1, -1]) {
-    const e = sectionEllipse(sdf, (y, z) => [sd * (FG.xCut - 0.15), y, z], lm.ySP - 16, lm.ySP + 6, -12, 12);
-    if (e) out.push({ kind: 'arm', side: sd, c: [sd * FG.xCut, e.cu, e.cv], n: [sd, 0, 0], ry: e.ru, rz: e.rv });
-  }
   if (!withLegs) {
     const b = sectionEllipse(sdf, (x, z) => [x, FG.yBot + 0.2, z], -30, 30, -26, 26, 0.4);
     if (b) out.push({ kind: 'bottom', c: [b.cu, FG.yBot, b.cv], n: [0, -1, 0], rx: b.ru, rz: b.rv });
@@ -269,7 +273,7 @@ export function formTapes(body, sdf, grad, opts = {}) {
     tapes.push(vline(y => sd * fp(y), (y, s) => wrap(y, s.rzF + 3), yS, yP, 60));
     tapes.push(vline(y => sd * fp(y) * 1.06, (y, s) => wrap(y, -s.rzB - 3), yS, yP, 60));
     // 肩线：颈侧点 → 肩点（没装手臂时到臂板边）
-    const sh = [], x0 = body.torsoAt(lm.ySNP).rx, x1 = arms ? M.S / 2 - 1.2 : FG.xCut - 0.3;
+    const sh = [], x0 = body.torsoAt(lm.ySNP).rx, x1 = M.S / 2 - 1.2;
     for (let k = 0; k <= 16; k++) { const t = k / 16; sh.push(proj(sd * (x0 + (x1 - x0) * t), lm.ySNP + 3 - (lm.ySNP - lm.ySP) * t, -0.6)); }
     tapes.push({ pts: sh, closed: false });
   }

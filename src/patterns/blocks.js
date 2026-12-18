@@ -336,11 +336,11 @@ export const GARMENTS = [
   { id: 'wideleg', cat: 'pants', zh: '阔腿裤', en: 'Wide-leg Trousers', gender: fem, fabric: 'crepe', desc: '高腰、宽松裤腿，脚口很大',
     params: [...PANTS({ knee: 62, hem: 70, hip: 10 })], draft(M, lm, p, sys) { const r = pantsPieces(sys, M, lm, p); return { ...assemble(r.pieces, r.seams), formulas: r.formulas }; } },
   { id: 'tapered', cat: 'pants', zh: '锥形裤', en: 'Tapered Trousers', gender: fem, fabric: 'wool', desc: '臀部宽松、裤脚收窄、九分长',
-    params: [...PANTS({ knee: 40, hem: 30, hip: 10, length: lm => Math.round(lm.yWaist - lm.yAnkle - 6) })], draft(M, lm, p, sys) { const r = pantsPieces(sys, M, lm, p); return { ...assemble(r.pieces, r.seams), formulas: r.formulas }; } },
+    params: [...PANTS({ knee: 40, hem: 32, hip: 10, length: lm => Math.round(lm.yWaist - lm.yAnkle - 6) })], draft(M, lm, p, sys) { const r = pantsPieces(sys, M, lm, p); return { ...assemble(r.pieces, r.seams), formulas: r.formulas }; } },
   { id: 'shorts', cat: 'pants', zh: '短裤', en: 'Shorts', gender: fem, fabric: 'linen', desc: '裤长到大腿中部',
     params: [...PANTS({ length: 34, hip: 8, hem: 60 })], draft(M, lm, p, sys) { const r = pantsPieces(sys, M, lm, p); return { ...assemble(r.pieces, r.seams), formulas: r.formulas }; } },
   { id: 'jeans', cat: 'pants', zh: '牛仔裤', en: 'Jeans', gender: fem, fabric: 'denim', desc: '低腰、后育克、修身裤腿',
-    params: [...PANTS({ knee: 36, hem: 34, hip: 3, low: 4 })], draft(M, lm, p, sys) { const r = pantsPieces(sys, M, lm, { ...p, yoke: true }); const out = assemble(r.pieces, r.seams); out.trims = [{ type: 'stud', piece: 'front', inst: 'main', x: 4, y: lm.yWaist - (p.lowRise || 0) - 3, scale: 0.9 }, { type: 'stud', piece: 'front', inst: 'mirror', x: 4, y: lm.yWaist - (p.lowRise || 0) - 3, scale: 0.9 }]; return { ...out, formulas: r.formulas }; } },
+    params: [...PANTS({ knee: 38, hem: 34, hip: 3, low: 4 })], draft(M, lm, p, sys) { const r = pantsPieces(sys, M, lm, { ...p, yoke: true }); const out = assemble(r.pieces, r.seams); out.trims = [{ type: 'stud', piece: 'front', inst: 'main', x: 4, y: lm.yWaist - (p.lowRise || 0) - 3, scale: 0.9 }, { type: 'stud', piece: 'front', inst: 'mirror', x: 4, y: lm.yWaist - (p.lowRise || 0) - 3, scale: 0.9 }]; return { ...out, formulas: r.formulas }; } },
   // ---------------- 上衣 · 外套 ----------------
   { id: 'blouse', cat: 'top', zh: '女衬衫', en: 'Blouse', gender: fem, fabric: 'crepe', desc: '可换领型（立领/翻领/无领）与袖型（长袖/短袖/泡泡袖）',
     params: [...LEN('衣长（腰下）', 18, 0, 40), ...HEM(2, true), ...FIT(ease('bust', 2), 10, 8), ...FRONT(1.5), ...COLLAR('shirt', 3), ...SLEEVE('puff', lm => Math.round((lm.SL ?? lm.H * 0.316) + 3), 24, 1), ...NECK(), ...SHOULDER(), ...ARM(1), ...DART('side', false)],
