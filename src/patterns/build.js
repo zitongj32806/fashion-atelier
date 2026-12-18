@@ -57,6 +57,61 @@ export function equalizeEdge(A, B, from, to, end, dir, keep = 0) {
 }
 
 /**
+ * 单调三次插值（Fritsch–Carlson）：把 x 看成 y 的函数，过给定的几个点画一条顺线，
+ * 两点之间不会多鼓出去或凹进来（只在给定点处转向）。points 按 y 从上到下；names 给中间点命名。
+ * 返回第一个点之后、最后一个点之前的所有点（中间给定点带名字）。
+ */
+export function monotoneLine(points, names = []) {
+  const n = points.length, h = [], dl = [];
+  for (let i = 0; i < n - 1; i++) { h.push(points[i + 1].y - points[i].y); dl.push((points[i + 1].x - points[i].x) / h[i]); }
+  const m = new Array(n).fill(0);
+  m[0] = dl[0]; m[n - 1] = dl[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = dl[i - 1] * dl[i] <= 0 ? 0 : (dl[i - 1] + dl[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (dl[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+    const a = m[i] / dl[i], b = m[i + 1] / dl[i], r = a * a + b * b;
+    if (r > 9) { const t = 3 / Math.sqrt(r); m[i] = t * a * dl[i]; m[i + 1] = t * b * dl[i]; }
+  }
+  const out = [];
+  for (let i = 0; i < n - 1; i++) {
+    const k = Math.max(8, Math.ceil(Math.abs(h[i]) / 1.5));
+    for (let j = 1; j <= k; j++) {
+      if (j === k && i === n - 2) break;
+      const t = j / k, t2 = t * t, t3 = t2 * t, y = points[i].y + h[i] * t;
+      const x = (2 * t3 - 3 * t2 + 1) * points[i].x + (t3 - 2 * t2 + t) * h[i] * m[i] + (-2 * t3 + 3 * t2) * points[i + 1].x + (t3 - t2) * h[i] * m[i + 1];
+      out.push(j === k ? { x, y, name: names[i] } : { x, y });
+    }
+  }
+  return out.map(q => q.name ? q : (delete q.name, q));
+}
+
+/**
+ * 侧缝：从侧腰点直接画到下摆，一条线，没有任何凸起或折角（右半边，x 向外）。
+ *  - 侧腰点到下摆点的直线在臀围线处已经够臀围宽：就用这条直线（A 字从腰围直接放出）；
+ *  - 不够（直裙、铅笔裙、长款）：一条外弧线顺过臀围点，臀围点处切线平行于「侧腰点→下摆点」，全程不反弯。
+ * 返回接在侧腰点后面、下摆点前面的点（含命名的 SHip，在臀围线上）
+ */
+export function sideFromWaist(SW, hip, SH, n = 24) {
+  const out = [], yH = hip.y;
+  const lineX = y => SW.x + (SH.x - SW.x) * (y - SW.y) / (SH.y - SW.y);
+  if (lineX(yH) >= hip.x - 0.05) {
+    for (let k = 1; k < n; k++) { const t = k / n, y = SW.y + (SH.y - SW.y) * t; if (Math.abs(y - yH) > 0.6) out.push({ x: lineX(y), y }); }   // 臀围点附近不重复取点
+    const i = out.findIndex(q => q.y <= yH); out.splice(i < 0 ? out.length : i, 0, { x: lineX(yH), y: yH, name: 'SHip' });
+    return out;
+  }
+  // 臀围点切线：下摆往里收时竖直（臀围点就是最宽处，下面不再鼓）；往外放时平行于「侧腰→下摆」
+  const ch = { x: SH.x - SW.x, y: SH.y - SW.y }, cl = Math.hypot(ch.x, ch.y), u = SH.x <= hip.x ? { x: 0, y: -1 } : { x: ch.x / cl, y: ch.y / cl };
+  const L1 = Math.hypot(hip.x - SW.x, hip.y - SW.y), L2 = Math.hypot(SH.x - hip.x, SH.y - hip.y);
+  const d1 = { x: (hip.x - SW.x) / L1, y: (hip.y - SW.y) / L1 }, d2 = { x: (SH.x - hip.x) / L2, y: (SH.y - hip.y) / L2 };
+  const bez = (a, b, c, d, m) => { const r = []; for (let k = 1; k < m; k++) { const t = k / m, v = 1 - t; r.push({ x: v * v * v * a.x + 3 * v * v * t * b.x + 3 * v * t * t * c.x + t * t * t * d.x, y: v * v * v * a.y + 3 * v * v * t * b.y + 3 * v * t * t * c.y + t * t * t * d.y }); } return r; };
+  const m1 = Math.max(16, Math.round(n * L1 / (L1 + L2))), m2 = Math.max(16, n - m1);   // 取点够密，折线看不出棱角
+  out.push(...bez(SW, { x: SW.x + d1.x * L1 / 3, y: SW.y + d1.y * L1 / 3 }, { x: hip.x - u.x * L1 / 3, y: hip.y - u.y * L1 / 3 }, hip, m1));
+  out.push({ ...hip, name: 'SHip' });
+  out.push(...bez(hip, { x: hip.x + u.x * L2 / 3, y: hip.y + u.y * L2 / 3 }, { x: SH.x - d2.x * L2 / 3, y: SH.y - d2.y * L2 / 3 }, SH, m2));
+  return out;
+}
+
+/**
  * 侧缝从臀弧线接到下摆点（右半边，x 向外）：
  *  - 下摆往外放（A 字）：从下摆点向臀弧线作切线，切点以下是直线——纸样书上的画法，侧缝一条顺线，臀围线不会鼓角；
  *  - 下摆往里收（铅笔裙、合体长款）：臀围点处用一段弧把折角倒圆。
@@ -307,9 +362,9 @@ export function buildTorso(sys, M0, lm, o, gender = 'female') {
       const flare = o.flare || 0;
       if (hemY < yH - 6) {
         const shx = hipX + flare, shy = hemY + (o.curvedHem ? Math.min(4, (yH - hemY) * 0.5) : 0);
-        const hc = [{ x: swx, y: yW }, ...C({ x: swx, y: yW }, { x: swx, y: yW - 6 }, { x: hipX, y: yH + 6 }, { x: hipX, y: yH }, 20), { x: hipX, y: yH }];
-        arr.push(...sideToHem(hc, { x: shx, y: shy }));   // 臀围线不鼓角
-        if (o.slit > 0) { const ys = hemY + o.slit; if (ys < yH - 2) { const t = (yH - ys) / (yH - shy); arr.push(P('SLT', hipX + flare * t, ys)); } }
+        const side = sideFromWaist({ x: swx, y: yW }, { x: hipX, y: yH }, { x: shx, y: shy }, 30);   // 从侧腰直接到下摆，不鼓
+        if (o.slit > 0) { const ys = hemY + o.slit; if (ys < yH - 2) { let i = side.findIndex(q => q.y < ys); if (i < 0) i = side.length; const a = i > 0 ? side[i - 1] : { x: hipX, y: yH }, b = side[i] || { x: shx, y: shy }, f = (a.y - ys) / ((a.y - b.y) || 1); side.splice(i, 0, P('SLT', a.x + (b.x - a.x) * f, ys)); } }
+        arr.push(...side);
         arr.push(P('SH', shx, shy));
         if (o.curvedHem) arr.push(...C({ x: shx, y: shy }, { x: shx * 0.7, y: hemY + 3 }, { x: shx * 0.4, y: hemY }, { x: 0, y: hemY }, 4));
         else if (flare > 4) arr.push(...C({ x: shx, y: shy }, { x: shx * 0.66, y: hemY + Math.min(3, flare * 0.1) }, { x: shx * 0.33, y: hemY }, { x: 0, y: hemY }, 4));
@@ -495,9 +550,8 @@ export function buildSkirt(sys, M0, lm, o, back = false) {
   const flare = (o.flare ?? 0);
   const shx = Math.max(3, hx + flare * (yHipUse - yHem) / Math.max(1, yHipUse - (yW - 60)));
   const shy = yHem + Math.max(0, Math.min(5, flare * 0.15));
-  // 臀弧线（侧腰点 → 臀围点，臀围处竖直）+ 接下摆：A 字从下摆点作切线，收摆的倒圆（臀围线不鼓角）
-  const hc = [{ x: swx, y: swy }, ...C({ x: swx, y: swy }, { x: swx + (hx - swx) * 0.6, y: yW - 4 }, { x: hx, y: yHipUse + 6 }, { x: hx, y: yHipUse }, 24), { x: hx, y: yHipUse }];
-  half.push(...sideToHem(hc, { x: shx, y: shy }));
+  // 侧缝从侧腰点直接画到下摆：一条线，没有凸起（够臀围就是直线，不够就一条外弧顺过臀围点）
+  half.push(...sideFromWaist({ x: swx, y: swy }, { x: hx, y: yHipUse }, { x: shx, y: shy }));
   half.push(P('SH', shx, shy));
   half.push(...C({ x: shx, y: shy }, { x: shx * 0.68, y: yHem + 0.3 }, { x: shx * 0.33, y: yHem }, { x: 0, y: yHem }, 5));
   half.push(P(back ? 'CBH' : 'CFH', 0, yHem));
@@ -528,14 +582,14 @@ export function buildGores(M0, lm, o) {
   const kn = o.mermaid ? hw * 0.86 : hw;
   const he = kn + (o.flare ?? 6);
   const pts = [P('TL', -ww, yW)];
-  pts.push(...C({ x: -ww, y: yW }, { x: -hw, y: yW - 5 }, { x: -hw, y: yH + 4 }, { x: -hw, y: yH }, 6), P('HL', -hw, yH));
+  pts.push(...C({ x: -ww, y: yW }, { x: -hw, y: yW - 5 }, { x: -hw, y: yH + 4 }, { x: -hw, y: yH }, 14), P('HL', -hw, yH));
   // 鱼尾：臀围 → 膝（收进）→ 放摆，用 S 形顺线连起来，膝处不起折角
-  if (yF < yH - 2) pts.push(...C({ x: -hw, y: yH }, { x: -hw, y: yH - (yH - yF) * 0.45 }, { x: -kn, y: yF + (yH - yF) * 0.35 }, { x: -kn, y: yF }, 6), P('KL', -kn, yF));
+  if (yF < yH - 2) pts.push(...C({ x: -hw, y: yH }, { x: -hw, y: yH - (yH - yF) * 0.45 }, { x: -kn, y: yF + (yH - yF) * 0.35 }, { x: -kn, y: yF }, 12), P('KL', -kn, yF));
   pts.push(...C({ x: -kn, y: Math.min(yF, yH) }, { x: -kn, y: Math.min(yF, yH) - 8 }, { x: -he * 0.85, y: yHem + 10 }, { x: -he, y: yHem + 1.2 }, 12));
   pts.push(P('BL', -he, yHem + 1.2), ...C({ x: -he, y: yHem + 1.2 }, { x: -he * 0.4, y: yHem }, { x: he * 0.4, y: yHem }, { x: he, y: yHem + 1.2 }, 5), P('BR', he, yHem + 1.2));
   pts.push(...C({ x: he, y: yHem + 1.2 }, { x: he * 0.85, y: yHem + 10 }, { x: kn, y: Math.min(yF, yH) - 8 }, { x: kn, y: Math.min(yF, yH) }, 12));
-  if (yF < yH - 2) pts.push(P('KR', kn, yF), ...C({ x: kn, y: yF }, { x: kn, y: yF + (yH - yF) * 0.35 }, { x: hw, y: yH - (yH - yF) * 0.45 }, { x: hw, y: yH }, 6));
-  pts.push(P('HR', hw, yH), ...C({ x: hw, y: yH }, { x: hw, y: yH + 4 }, { x: hw, y: yW - 5 }, { x: ww, y: yW }, 6), P('TR', ww, yW));
+  if (yF < yH - 2) pts.push(P('KR', kn, yF), ...C({ x: kn, y: yF }, { x: kn, y: yF + (yH - yF) * 0.35 }, { x: hw, y: yH - (yH - yF) * 0.45 }, { x: hw, y: yH }, 12));
+  pts.push(P('HR', hw, yH), ...C({ x: hw, y: yH }, { x: hw, y: yH + 4 }, { x: hw, y: yW - 5 }, { x: ww, y: yW }, 14), P('TR', ww, yW));
   return { pts: dedupe(pts).reverse(), n };
 }
 
@@ -561,7 +615,6 @@ export function buildPants(sys, M0, lm, o, back = false) {
     if (dw) pts.push(P('WDi', -dw / 2, yWt), P('WDa', 0, yWt - 8), P('WDo', dw / 2, yWt));
     const swx = cfw.x + waist + dw;
     pts.push(P('SW', swx, yWt + 0.5));
-    pts.push(...C({ x: swx, y: yWt + 0.5 }, { x: swx + 1.5, y: yWt - 5 }, { x: xc + hip, y: yH + 6 }, { x: xc + hip, y: yH }, 10), P('SHip', xc + hip, yH));
   } else {
     const br = PF.backRaise + (o.backRaiseAdj || 0);
     const cbw = { x: xc + span * PF.cbSlant * 0.25 + 1.5, y: yWt + br };
@@ -570,15 +623,19 @@ export function buildPants(sys, M0, lm, o, back = false) {
     if (dw) pts.push(P('WDi', dx - dw / 2, yWt + br * 0.62), P('WDa', dx, yWt - 11), P('WDo', dx + dw / 2, yWt + br * 0.5));
     const swx = cbw.x + waist + dw;
     pts.push(P('SW', swx, yWt + 0.5));
-    pts.push(...C({ x: swx, y: yWt + 0.5 }, { x: swx + 1.5, y: yWt - 5 }, { x: xc + hip, y: yH + 6 }, { x: xc + hip, y: yH }, 10), P('SHip', xc + hip, yH));
   }
+  // 侧缝：从侧腰点一条顺线过臀围点、膝围点到脚口（单调插值，两点之间不鼓不凹）
+  const sw = pts[pts.length - 1];
   if (short) {
     const hx = xc + hip + 1.2;
+    pts.push(...monotoneLine([sw, { x: xc + hip, y: yH }, { x: hx, y: yHem }], ['SHip']));
     pts.push(P('SHem', hx, yHem), P('IHem', xc - ce + 2.5, yHem + 2));
   } else {
-    pts.push(...C({ x: xc + hip, y: yH }, { x: xc + hip, y: yH - 10 }, { x: knee + 1, y: yK + 15 }, { x: knee, y: yK }, 12));
-    pts.push(P('SK', knee, yK), P('SHem', hem, yHem), P('IHem', -hem, yHem), P('IK', -knee, yK));
-    pts.push(...C({ x: -knee, y: yK }, { x: -knee - (back ? 1 : 0.5), y: yK + 12 }, { x: xc - ce + (back ? 2 : 1), y: yC - (back ? 4 : 3) }, { x: xc - ce, y: yC - (back ? 1.2 : 0) }, 12));
+    pts.push(...monotoneLine([sw, { x: xc + hip, y: yH }, { x: knee, y: yK }, { x: hem, y: yHem }], ['SHip', 'SK']));
+    pts.push(P('SHem', hem, yHem), P('IHem', -hem, yHem));
+    // 下裆：从裆点一条顺线过膝围点到脚口（单调插值），膝盖处不起角、裆下不起波
+    const inl = monotoneLine([{ x: xc - ce, y: yC - (back ? 1.2 : 0) }, { x: -knee, y: yK }, { x: -hem, y: yHem }], ['IK']).reverse();
+    pts.push(...inl);
   }
   const cpy = yC - (back ? 1.2 : 0);
   pts.push(P('CP', xc - ce, cpy));
